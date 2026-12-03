@@ -29,7 +29,10 @@ if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
 fi
 
 # SRC 统一转绝对路径，避免 $PWD 相对命中时推导出 "." 导致备份写到 /
-[ -n "$SRC" ] && SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+# 3.1.7 教训：升级整目录替换时数据父目录可能不存在，cd 归一化会把 SRC 破坏成无效值——先验证父目录
+if [ -n "$SRC" ] && [ -d "$(dirname "$SRC")" ]; then
+  SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+fi
 
 # ---- 2. 备份数据 + .env 到卷级 @appbackup（跨升级存活）----
 if [ -n "$SRC" ] && [ -d "$SRC" ]; then

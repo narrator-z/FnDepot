@@ -27,7 +27,9 @@ if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
   done
 fi
 
-[ -n "$SRC" ] && SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+if [ -n "$SRC" ] && [ -d "$(dirname "$SRC")" ]; then
+  SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+fi
 
 # ---- 2. 定位备份目录（与 upgrade_init 写入规则一致，另加独立兜底扫描）----
 BAK=""
@@ -62,6 +64,16 @@ fi
 # ---- 3. 恢复：目标缺失/为空才恢复，已有数据不覆盖 ----
 if [ -d "$BAK" ] && [ -n "$(ls -A "$BAK" 2>/dev/null)" ]; then
   if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
+    # 3.1.7 教训：整目录替换后 docker/moviepilot/ 可能整体消失——重建而不是放弃
+    # 只在真实承载应用的卷上重建（@appcenter/moviepilot 存在才认），避免在其他卷制造垃圾目录
+    for v in 1 2 3 4; do
+      [ -d "/vol$v/@appcenter/moviepilot" ] || continue
+      SRC="/vol$v/@appcenter/moviepilot/docker/moviepilot/config"
+      mkdir -p "$(dirname "$SRC")" 2>/dev/null && break
+      SRC=""
+    done
+  fi
+  if [ -z "$SRC" ]; then
     echo "[moviepilot] 未找到数据目录，无法恢复（检查挂载是否正常）"
     exit 0
   fi
