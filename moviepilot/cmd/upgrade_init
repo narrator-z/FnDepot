@@ -1,19 +1,57 @@
 #!/bin/bash
 # 升级前：
-# 1) 停掉旧版本容器（历史容器名 moviepilot-v2，以及当前的 moviepilot），
-#    释放 host 模式端口(20669/47901)，并避免容器占用待迁移的数据目录。
-# 2) 迁移历史数据目录 moviepilot-v2 -> moviepilot（config / core 子目录），兼容 3.0.8 之前的安装。
-#    仅当目标不存在时移动，绝不覆盖新数据。
+# 1) 备份数据目录 config/core 与 .env（media_path 等向导变量）到持久区同级 moviepilot-backup。
+#    数据目录在 TRIM_APPDEST（升级包替换范围）之下，升级可能清掉；备份落点在 @appcenter/moviepilot/ 下，
+#    升级不触碰、跨升级与重启保留（范式与 loomyproxy upgrade_init 一致）。
+# 2) 停掉旧版本容器（历史容器名 moviepilot-v2，以及当前的 moviepilot），释放 host 端口。
+# 3) 迁移历史数据目录 moviepilot-v2 -> moviepilot（config / core），仅当目标不存在时移动。
+set -u
 
 DOCKER="$(command -v docker 2>/dev/null || true)"
 [ -z "$DOCKER" ] && [ -x /usr/bin/docker ] && DOCKER=/usr/bin/docker
 [ -z "$DOCKER" ] && [ -x /bin/docker ] && DOCKER=/bin/docker
 
-MOUNT_SRC=""
+# ---- 1. 定位数据目录（docker inspect 反查真实挂载源，逐级兜底）----
+SRC=""
 if [ -n "$DOCKER" ]; then
-  MOUNT_SRC="$($DOCKER inspect moviepilot --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' 2>/dev/null)"
+  SRC="$($DOCKER inspect moviepilot --format '{{range .Mounts}}{{if eq .Destination "/config"}}{{.Source}}{{end}}{{end}}' 2>/dev/null)"
+fi
+if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
+  CANDS="$PWD/moviepilot/config"
+  [ -n "${TRIM_APPDEST:-}" ] && CANDS="$CANDS ${TRIM_APPDEST}/docker/moviepilot/config"
+  for v in 1 2 3 4; do
+    CANDS="$CANDS /vol$v/@appcenter/moviepilot/docker/moviepilot/config"
+  done
+  for C in $CANDS; do
+    [ -d "$C" ] && SRC="$C" && break
+  done
+fi
+
+# SRC 统一转绝对路径，避免 $PWD 相对命中时 BASE/ROOT 推导出 "." 导致备份写到 /
+[ -n "$SRC" ] && SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
+
+# ---- 2. 备份数据 + .env（落在持久区同级，升级期间重启也不丢）----
+if [ -n "$SRC" ] && [ -d "$SRC" ]; then
+  BASE="$(dirname "$SRC")"                   # .../docker/moviepilot/config -> .../docker/moviepilot（含 config/core/.env）
+  ROOT="$(dirname "$(dirname "$BASE")")"     # .../docker -> @appcenter/moviepilot
+  BAK="${MOVIEPILOT_BAK:-$ROOT/moviepilot-backup}"
+  rm -rf "$BAK"
+  mkdir -p "$BAK"
+  for SUB in config core; do
+    [ -d "$BASE/$SUB" ] && cp -a "$BASE/$SUB" "$BAK/$SUB" 2>/dev/null || true
+  done
+  [ -f "$BASE/.env" ] && cp -a "$BASE/.env" "$BAK/.env" 2>/dev/null || true
+  if [ -n "$(ls -A "$BAK" 2>/dev/null)" ]; then
+    echo "[moviepilot] 已备份数据 ($BASE) 到 $BAK"
+  else
+    echo "[moviepilot] 警告：备份写入失败，升级后可能丢失数据！请提前手动备份 $BASE"
+  fi
+fi
+
+# ---- 3. 停删旧容器 ----
+if [ -n "$DOCKER" ]; then
   for NAME in moviepilot-v2 moviepilot; do
-    ID="$($DOCKER ps -aq --filter "name=^/${NAME}$" 2>/dev/null)"
+    ID="$($DOCKER ps -aq --filter "name=^/$NAME$" 2>/dev/null)"
     if [ -n "$ID" ]; then
       $DOCKER stop "$ID" >/dev/null 2>&1 || true
       $DOCKER rm -f "$ID" >/dev/null 2>&1 || true
@@ -21,10 +59,13 @@ if [ -n "$DOCKER" ]; then
   done
 fi
 
-# 候选根目录：优先从原容器的 /config 挂载反推，其次当前目录与常见应用数据目录
+# ---- 4. 迁移历史数据目录 moviepilot-v2 -> moviepilot ----
 CANDS="$PWD"
-[ -n "$MOUNT_SRC" ] && CANDS="$(dirname "$(dirname "$MOUNT_SRC")") $CANDS"
-CANDS="$CANDS /vol1/@appcenter/moviepilot/docker /vol2/@appcenter/moviepilot/docker /vol3/@appcenter/moviepilot/docker /vol4/@appcenter/moviepilot/docker"
+[ -n "$SRC" ] && [ -d "$SRC" ] && CANDS="$(dirname "$(dirname "$SRC")") $CANDS"
+[ -n "${TRIM_APPDEST:-}" ] && CANDS="$CANDS ${TRIM_APPDEST}/docker"
+for v in 1 2 3 4; do
+  CANDS="$CANDS /vol$v/@appcenter/moviepilot/docker"
+done
 
 BASE=""
 for C in $CANDS; do

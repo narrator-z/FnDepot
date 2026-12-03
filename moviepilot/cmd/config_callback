@@ -39,6 +39,26 @@ log() {
 
 log "==== config_callback 开始 ===="
 
+# ---- 0. 把媒体库路径写回 .env（compose 引用 ${moviepilot_media_path}）----
+# 应用设置页新增了「媒体库目录」字段；飞牛只在安装时生成 .env，改配置不会自动更新它。
+# 这里显式同步：字段名变量 -> 通用名 -> .env 现值，取到就写回，取不到保持原值。
+ENVF="$PWD/.env"
+MEDIA_NEW=""
+[ -n "${moviepilot_media_path:-}" ] && MEDIA_NEW="$moviepilot_media_path"
+[ -z "$MEDIA_NEW" ] && MEDIA_NEW="${MP_MEDIA_PATH:-}"
+if [ -n "$MEDIA_NEW" ] && [ -d "$(dirname "$ENVF")" ]; then
+  if [ -f "$ENVF" ]; then
+    if grep -q '^moviepilot_media_path=' "$ENVF" 2>/dev/null; then
+      sed -i "s|^moviepilot_media_path=.*|moviepilot_media_path=$MEDIA_NEW|" "$ENVF" 2>/dev/null || true
+    else
+      printf '%s\n' "moviepilot_media_path=$MEDIA_NEW" >> "$ENVF"
+    fi
+  else
+    printf '%s\n' "moviepilot_media_path=$MEDIA_NEW" > "$ENVF"
+  fi
+  echo "[moviepilot] 已同步媒体库路径到 .env: $MEDIA_NEW"
+fi
+
 # ---- 1. 取得向导填写的账号密码（三级兜底）----
 USER="${moviepilot_admin_username:-}"
 PASS="${moviepilot_admin_password:-}"
