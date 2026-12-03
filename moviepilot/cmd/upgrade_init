@@ -1,8 +1,9 @@
 #!/bin/bash
 # 升级前：
-# 1) 备份数据目录 config/core 与 .env（media_path 等向导变量）到持久区同级 moviepilot-backup。
-#    数据目录在 TRIM_APPDEST（升级包替换范围）之下，升级可能清掉；备份落点在 @appcenter/moviepilot/ 下，
-#    升级不触碰、跨升级与重启保留（范式与 loomyproxy upgrade_init 一致）。
+# 1) 备份数据目录 config/core 与 .env 到 /volN/@appbackup/moviepilot/upgrade-backup。
+#    关键教训（3.1.6 实证）：应用目录内/同级备份会随飞牛「整目录替换」一起被删，只有卷级
+#    @appbackup（飞牛官方备份语义目录）跨升级存活。.env 实际在 docker/.env（数据目录上两级），
+#    compose 的 ${moviepilot_media_path} 等向导变量引用它，必须一并备份。
 # 2) 停掉旧版本容器（历史容器名 moviepilot-v2，以及当前的 moviepilot），释放 host 端口。
 # 3) 迁移历史数据目录 moviepilot-v2 -> moviepilot（config / core），仅当目标不存在时移动。
 set -u
@@ -27,20 +28,29 @@ if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
   done
 fi
 
-# SRC 统一转绝对路径，避免 $PWD 相对命中时 BASE/ROOT 推导出 "." 导致备份写到 /
+# SRC 统一转绝对路径，避免 $PWD 相对命中时推导出 "." 导致备份写到 /
 [ -n "$SRC" ] && SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
 
-# ---- 2. 备份数据 + .env（落在持久区同级，升级期间重启也不丢）----
+# ---- 2. 备份数据 + .env 到卷级 @appbackup（跨升级存活）----
 if [ -n "$SRC" ] && [ -d "$SRC" ]; then
-  BASE="$(dirname "$SRC")"                   # .../docker/moviepilot/config -> .../docker/moviepilot（含 config/core/.env）
-  ROOT="$(dirname "$(dirname "$BASE")")"     # .../docker -> @appcenter/moviepilot
-  BAK="${MOVIEPILOT_BAK:-$ROOT/moviepilot-backup}"
+  BASE="$(dirname "$SRC")"                     # .../docker/moviepilot（config/core）
+  ENVF="$(dirname "$BASE")/.env"               # .../docker/.env（compose 向导变量）
+  VOL="$(dirname "$(dirname "$(dirname "$BASE")")")"   # /volN/@appcenter/moviepilot
+  BAK=""
+  if [ -n "$VOL" ] && [ -d "$VOL" ]; then
+    APPBK="$(dirname "$VOL")/@appbackup/moviepilot"    # /volN/@appbackup/moviepilot
+    [ -d "$(dirname "$APPBK")" ] || mkdir -p "$(dirname "$APPBK")" 2>/dev/null || true
+    [ -d "$(dirname "$APPBK")" ] && BAK="$APPBK/upgrade-backup"
+  fi
+  # 卷推导失败时的兜底：应用目录同级（旧落点，可能被升级清掉，聊胜于无）
+  [ -z "$BAK" ] && BAK="${MOVIEPILOT_BAK:-$VOL/moviepilot-backup}"
+  [ -n "${MOVIEPILOT_BAK:-}" ] && BAK="$MOVIEPILOT_BAK"
   rm -rf "$BAK"
   mkdir -p "$BAK"
   for SUB in config core; do
     [ -d "$BASE/$SUB" ] && cp -a "$BASE/$SUB" "$BAK/$SUB" 2>/dev/null || true
   done
-  [ -f "$BASE/.env" ] && cp -a "$BASE/.env" "$BAK/.env" 2>/dev/null || true
+  [ -f "$ENVF" ] && cp -a "$ENVF" "$BAK/.env" 2>/dev/null || true
   if [ -n "$(ls -A "$BAK" 2>/dev/null)" ]; then
     echo "[moviepilot] 已备份数据 ($BASE) 到 $BAK"
   else

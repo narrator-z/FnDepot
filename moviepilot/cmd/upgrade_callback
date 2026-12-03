@@ -1,9 +1,10 @@
 #!/bin/bash
 # 升级后：从备份恢复数据目录 config/core 与 .env（若升级把它们清掉）
-# 与 upgrade_init 配套：备份落点解析规则必须与其保持一致，否则恢复只会读到空目录。
-# 数据恢复策略与 loomyproxy 一致：目标目录缺失/为空才恢复，已有数据绝不覆盖。
-# 说明：3.1.6 起升级回调不再做管理员密码同步 —— 升级不改变配置值，原逻辑在升级场景
-# 本就无操作，删掉整段 python 消除升级期风险；改密仍走「修改配置」入口（config_callback）。
+# 与 upgrade_init 配套：备份落点 = /volN/@appbackup/moviepilot/upgrade-backup（卷级持久区）。
+# 3.1.6 教训：应用目录内/同级备份随飞牛整目录替换一起被删；@appbackup 跨升级存活。
+# 同时兼容扫描 3.1.6 曾写过的同级 moviepilot-backup（若未被清，仍可用）。
+# 数据恢复策略：目标目录缺失/为空才恢复，已有数据绝不覆盖。
+# 说明：3.1.6 起升级回调不再做管理员密码同步 —— 升级不改变配置值；改密走「修改配置」入口。
 set -u
 
 DOCKER="$(command -v docker 2>/dev/null || true)"
@@ -26,16 +27,36 @@ if [ -z "$SRC" ] || [ ! -d "$SRC" ]; then
   done
 fi
 
-# SRC 统一转绝对路径，避免 $PWD 相对命中时 BASE/ROOT 推导出 "." 导致备份写到 /
 [ -n "$SRC" ] && SRC="$(cd "$(dirname "$SRC")" && pwd)/$(basename "$SRC")"
 
-# ---- 2. 备份落点（与 upgrade_init 一致）----
+# ---- 2. 定位备份目录（与 upgrade_init 写入规则一致，另加独立兜底扫描）----
 BAK=""
 if [ -n "$SRC" ] && [ -d "$SRC" ]; then
-  BASE="$(dirname "$SRC")"                   # .../docker/moviepilot（含 config/core/.env）
-  ROOT="$(dirname "$(dirname "$BASE")")"     # @appcenter/moviepilot
-  [ -d "$ROOT" ] && BAK="${MOVIEPILOT_BAK:-$ROOT/moviepilot-backup}"
+  BASE="$(dirname "$SRC")"
+  VOL="$(dirname "$(dirname "$(dirname "$BASE")")")"   # /volN/@appcenter/moviepilot
+  if [ -n "$VOL" ] && [ -d "$VOL" ]; then
+    APPBK="$(dirname "$VOL")/@appbackup/moviepilot"
+    [ -d "$APPBK/upgrade-backup" ] && BAK="$APPBK/upgrade-backup"
+  fi
 fi
+# 独立兜底 1：按卷扫描 @appbackup（SRC 推导失败时用）
+if [ -z "$BAK" ]; then
+  for v in 1 2 3 4; do
+    [ -d "/vol$v/@appbackup/moviepilot/upgrade-backup" ] && BAK="/vol$v/@appbackup/moviepilot/upgrade-backup" && break
+  done
+fi
+# 独立兜底 2：兼容 3.1.6 旧落点（应用目录同级，可能已被升级清掉）
+if [ -z "$BAK" ]; then
+  if [ -n "$VOL" ] && [ -d "$VOL/moviepilot-backup" ]; then
+    BAK="$VOL/moviepilot-backup"
+  else
+    for v in 1 2 3 4; do
+      [ -d "/vol$v/@appcenter/moviepilot/moviepilot-backup" ] && BAK="/vol$v/@appcenter/moviepilot/moviepilot-backup" && break
+    done
+  fi
+fi
+# 显式覆盖优先于以上全部推导
+[ -n "${MOVIEPILOT_BAK:-}" ] && BAK="$MOVIEPILOT_BAK"
 [ -z "$BAK" ] && BAK="${TRIM_TEMP_UPGRADE_FOLDER:-/tmp}/moviepilot-backup"
 
 # ---- 3. 恢复：目标缺失/为空才恢复，已有数据不覆盖 ----
@@ -44,7 +65,8 @@ if [ -d "$BAK" ] && [ -n "$(ls -A "$BAK" 2>/dev/null)" ]; then
     echo "[moviepilot] 未找到数据目录，无法恢复（检查挂载是否正常）"
     exit 0
   fi
-  BASE="$(dirname "$SRC")"                   # .../docker/moviepilot（与备份段一致）
+  BASE="$(dirname "$SRC")"                   # .../docker/moviepilot（config/core）
+  ENVF="$(dirname "$BASE")/.env"             # .../docker/.env（与备份来源一致）
   RESTORED=0
   for SUB in config core; do
     TGT="$BASE/$SUB"
@@ -59,11 +81,11 @@ if [ -d "$BAK" ] && [ -n "$(ls -A "$BAK" 2>/dev/null)" ]; then
     fi
   done
   # .env：缺失才恢复（compose 引用 ${moviepilot_media_path} 等向导变量，缺失会导致挂载丢失）
-  if [ -f "$BAK/.env" ] && [ ! -s "$BASE/.env" ]; then
-    cp -a "$BAK/.env" "$BASE/.env" 2>/dev/null && { RESTORED=1; echo "[moviepilot] 已从备份恢复 .env"; }
+  if [ -f "$BAK/.env" ] && [ ! -s "$ENVF" ]; then
+    cp -a "$BAK/.env" "$ENVF" 2>/dev/null && { RESTORED=1; echo "[moviepilot] 已从备份恢复 .env"; }
   fi
   [ "$RESTORED" = "0" ] && echo "[moviepilot] 目标已有数据，未做恢复"
 else
-  echo "[moviepilot] 未发现备份：若数据丢失，请检查 @appcenter/moviepilot/moviepilot-backup"
+  echo "[moviepilot] 未发现备份：若数据丢失，请检查 /vol*/@appbackup/moviepilot/upgrade-backup"
 fi
 exit 0
