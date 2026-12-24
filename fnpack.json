@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "143.66KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.1/traefik_all.fpk",
+    "size": "145.01KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.2/traefik_all.fpk",
     "changelog": "总览显示 Docker 标签路由及已代理状态；所有 URL 带实际端口并展示别名 URL；修复 Traefik 重复定义告警与控制服务日志异常；strip-xff 改为全局开关解决 web invalid_remote_addr；修复 Dashboard /api 与根路径跳转；更新项目文档"
   },
   "moviepilot": {
