@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "142.20KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.0/traefik_all.fpk",
+    "size": "143.66KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.1/traefik_all.fpk",
     "changelog": "App Center 支持全部卷应用（41+）与真实端口解析、搜索筛选；Docker 自动发现包含 label 启用容器并展示规则；自定义反代支持编辑/删除与 strip-xff（修复 invalid_remote_addr）；TLS 最低版本可选默认 TLS1.1；修复 Dashboard BasicAuth 哈希与访问端口；首页复制按钮与全局中间件修复"
   },
   "moviepilot": {
