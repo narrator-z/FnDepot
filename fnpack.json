@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "145.01KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.2/traefik_all.fpk",
+    "size": "134.17KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.3/traefik_all.fpk",
     "changelog": "增加重启按钮与刷新反馈；移除多余服务目录入口；修复编辑后新旧路由并存；修复复选框/链接布局；更新应用 Logo；修复 HTTPS Only 显示；Dashboard 链接可跳转；页面 URL 支持点击跳转；Docker 按 compose 分组；补充作者与官方文档链接"
   },
   "moviepilot": {
