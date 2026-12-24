@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "138.47KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.2/traefik_all.fpk",
+    "size": "139.27KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.3/traefik_all.fpk",
     "changelog": "修复升级后 Traefik 容器数据目录挂载错误（升级回调核对并重建）/data 挂载，避免管理 API 暂不可用；其余同 2.2.2"
   },
   "moviepilot": {
