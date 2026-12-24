@@ -63,3 +63,12 @@ dash = dict(base, wizard_dashboard_enable="true", wizard_dashboard_user="admin",
 dash_mw = yaml.safe_load(chr(10).join(g.gen_middlewares(dash)))["http"]["middlewares"]
 assert "REPLACE_WITH_YOUR" not in dash_mw["dash-auth"]["basicAuth"]["users"][0]
 assert dash_mw["dash-auth"]["basicAuth"]["users"][0].startswith("admin:")
+# 9) strip-xff 全局开关：进入 global-security 链，不再逐路由保存
+strip_on = dict(base, strip_xff_enabled=True)
+mw_on = yaml.safe_load(chr(10).join(g.gen_middlewares(strip_on)))["http"]["middlewares"]
+assert mw_on["global-security"]["chain"]["middlewares"] == ["http-header", "xff2realip", "my-waf", "strip-xff"], mw_on["global-security"]
+assert mw_on["strip-xff"]["headers"]["customRequestHeaders"]["X-Forwarded-For"] == ""
+# 10) Dashboard 覆盖别名与 /api，且根路径跳转 /dashboard/
+dash_routes = yaml.safe_load(chr(10).join(g.gen_dashboard(dash)))["http"]["routers"]["dashboard"]
+assert "Host(`traefik.alt.net`)" in dash_routes["rule"] and "PathPrefix(`/api`)" in dash_routes["rule"], dash_routes["rule"]
+assert "dash-root@file" in dash_routes["middlewares"]

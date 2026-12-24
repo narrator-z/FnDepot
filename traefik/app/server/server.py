@@ -329,12 +329,22 @@ def _log_port(app_dir):
             if not lp.is_file():
                 continue
             now = time.time()
-            hit = _PORT_CACHE.get(str(lp))
+            try:
+                st = lp.stat()
+                key = (str(lp), st.st_size, st.st_mtime)
+            except OSError:
+                continue
+            hit = _PORT_CACHE.get(key)
             if hit and now - hit[0] < 300:
                 return hit[1]
-            port = _scan_log_port(lp)
+            if not hit:
+                port = _scan_log_port(lp)
+                _PORT_CACHE[key] = (now, port)
+                if len(_PORT_CACHE) > 64:
+                    _PORT_CACHE.clear()
+            else:
+                port = hit[1]
             if port:
-                _PORT_CACHE[str(lp)] = (now, port)
                 return port
     return ""
 
@@ -466,7 +476,7 @@ def cert_info():
     return rows
 
 
-def proxies_summary(state, fnos, raw):
+def proxies_summary(state, fnos, raw, disc=None):
     out = []
     if gen.as_bool(state.get("fnos_proxy_enabled"), True):
         out.append({
@@ -499,6 +509,26 @@ def proxies_summary(state, fnos, raw):
             "active": (r["name"] + "@file" in raw.get("tcp_routers", []) or r["name"] + "@tcp" in raw.get("tcp_routers", []))
                       if is_tcp else (r["name"] + "@file" in raw.get("routers", [])),
         })
+    # Docker 标签直接启用的路由（traefik.enable=true + traefik.http.routers.*.rule）
+    label_names = set()
+    for c in (disc or {}).get("containers", []):
+        if not c.get("label_routed"):
+            continue
+        for lr in c.get("label_routes") or []:
+            label_names.add(lr["name"])
+            hosts = re.findall(r"Host\(`([^`]+)`\)", lr["rule"])
+            prefix = re.search(r"PathPrefix\(`([^`]+)`\)", lr["rule"])
+            mws = [m.strip() for m in str(lr.get("middlewares") or "").split(",") if m.strip()]
+            out.append({
+                "id": "label-" + c["name"] + "-" + lr["name"], "source": "docker-label",
+                "name": lr["name"], "enabled": True,
+                "domains": hosts, "path_prefix": prefix.group(1) if prefix else "",
+                "target": c.get("recommended_target", ""), "middlewares": mws,
+                "priority": int(lr["priority"]) if str(lr.get("priority") or "").isdigit() else 10,
+                "active": (lr["name"] + "@docker") in raw.get("routers", []),
+            })
+    # 标签路由已接管时隐藏同名文件路由，避免总览出现重复/未加载误导
+    out = [p for p in out if not (p["source"] in ("docker", "appcenter", "custom") and p["name"] in label_names)]
     return out
 
 
@@ -625,12 +655,15 @@ class Handler(BaseHTTPRequestHandler):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         elif isinstance(body, str):
             body = body.encode("utf-8")
-        self.send_response(code)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # 客户端提前断开（浏览器刷新/取消请求），无需刷异常栈
 
     def _json_body(self):
         n = int(self.headers.get("Content-Length", "0") or 0)
@@ -678,7 +711,10 @@ class Handler(BaseHTTPRequestHandler):
             }.get(fp.suffix.lower(), "application/octet-stream")
             return self._send(200, fp.read_bytes(), ctype)
         except Exception as e:
-            return self._send(500, {"error": str(e)})
+            try:
+                return self._send(500, {"error": str(e)})
+            except (BrokenPipeError, ConnectionResetError):
+                return None
 
     def _api_get(self, rest, read_only, ctx):
         state = gen.load_state(DATA)
@@ -692,7 +728,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {
                 "state": state, "fnos": fnos, "traefik": raw, "docker": disc,
                 "certs": cert_info(), "alerts": alerts(state, fnos, raw, disc),
-                "proxies": proxies_summary(state, fnos, raw),
+                "proxies": proxies_summary(state, fnos, raw, disc),
                 "available_middlewares": ["global-security", "basic-auth", "strip-xff"] + [p["name"] for p in state.get("middleware_profiles", [])],
                 "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
                            "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
@@ -762,7 +798,7 @@ class Handler(BaseHTTPRequestHandler):
                 norm_mids = []
                 for m in item.get("middlewares") or []:
                     mn = str(m).replace("@file", "")
-                    if mn in ("secure-headers", "global-security", "xff2realip", "my-waf") or mn in norm_mids:
+                    if mn in ("secure-headers", "global-security", "xff2realip", "my-waf", "strip-xff") or mn in norm_mids:
                         continue
                     norm_mids.append(mn)
                 item["middlewares"] = norm_mids
@@ -864,7 +900,10 @@ class Handler(BaseHTTPRequestHandler):
         except subprocess.CalledProcessError:
             return self._send(400, {"error": "openssl 校验失败"})
         except Exception as e:
-            return self._send(500, {"error": str(e)})
+            try:
+                return self._send(500, {"error": str(e)})
+            except (BrokenPipeError, ConnectionResetError):
+                return None
 
 
 class UnixHTTPServer(ThreadingHTTPServer):

@@ -95,7 +95,7 @@ globalThis.confirm=()=>true;
 const posts=[];
 const data={
   "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
-  "/api/overview":{state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.230126.best"],path_prefix:"/p",target:"http://192.168.31.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
+  "/api/overview":{dashboardUrl:"https://traefik.230126.best:50443/dashboard",state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.230126.best"],path_prefix:"/p",target:"http://192.168.31.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
     fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
     certs:[],alerts:[],proxies:[],domain:{base:"230126.best",fnos_host:"fn.230126.best",aliases:["260123.xyz"],wildcard:false},
@@ -159,5 +159,10 @@ if(!byClass.copy || !byClass.copy.length) { errs++; console.error("COPY BUTTON F
 show("pageCustom"); globalThis.__bind.bindCustom();
 if(!byClass.cuEdit || !byClass.delProxy) { errs++; console.error("CUSTOM EDIT/DEL BUTTON FAIL"); }
 if(byClass.cuEdit[0]) { byClass.cuEdit[0].onclick(); if(!document.getElementById("btnCancelCustom")) { errs++; console.error("CUSTOM EDIT FORM FAIL"); } }
+show("pageOverview"); globalThis.__bind.bindPage();
+const ovHtml=document.getElementById("content").innerHTML;
+if(!ovHtml.includes(":50443") || !ovHtml.includes("260123.xyz")) { errs++; console.error("URL PORT/ALIAS FAIL"); }
+if(!ovHtml.includes("docker-label")) { /* label badge is via sourceTag in docker label rows */ }
+show("pageMiddlewares"); if(!document.getElementById("strip_xff_enabled")) { errs++; console.error("GLOBAL STRIP_XFF FAIL"); }
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);

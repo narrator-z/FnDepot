@@ -121,6 +121,7 @@ def wizard_defaults():
         "cors_origins": ["*"],
         "waf_enabled": False,
         "xff_fix_enabled": False,
+        "strip_xff_enabled": False,
         "basic_auth_users": [],
         "middleware_profiles": [],
         "redirects": [],
@@ -152,12 +153,12 @@ def migrate_state(s):
     ]
     # 全局安全链由生成器默认应用到所有 HTTP 路由（生成中间件名 global-security，避免与用户
     # middlewares.yml 里的 secure-headers 重名冲突）；逐路由不再保存 secure-headers/global-security/xff2realip/my-waf
-    # （my-waf 依赖的 coraza 插件在 traefik:latest 镜像里不存在，会让路由被禁用）
+    # （这些插件/全局链统一由 global-security 管理，逐路由不再重复保存）
     for r in s.get("routes", []):
         if r.get("source") != "tcp":
             r["middlewares"] = [
                 m for m in (r.get("middlewares") or [])
-                if str(m).replace("@file", "") not in ("secure-headers", "global-security", "xff2realip", "my-waf")
+                if str(m).replace("@file", "") not in ("secure-headers", "global-security", "xff2realip", "my-waf", "strip-xff")
             ]
     if "tcp_routes" in s:
         for r in s.pop("tcp_routes") or []:
@@ -298,7 +299,7 @@ def validate_state(s):
             mn = str(m).replace("@file", "")
             if not NAME_RE.fullmatch(mn):
                 die("非法中间件引用 %r" % m)
-            if mn not in profile_names and mn not in ("secure-headers", "global-security", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf", "strip-xff"):
+            if mn not in profile_names and mn not in ("secure-headers", "global-security", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf", "strip-xff", "dash-root"):
                 die("路由 %s 引用了不存在的中间件 %s" % (name, mn))
 
 
@@ -515,6 +516,8 @@ def gen_middlewares(s):
         chain.append("xff2realip")
     if as_bool(s.get("waf_enabled")):
         chain.append("my-waf")
+    if as_bool(s.get("strip_xff_enabled")):
+        chain.append("strip-xff")
     lines += ["    global-security:"]
     if len(chain) > 1:
         lines += ["      chain:", "        middlewares:"] + ["          - " + c for c in chain]
@@ -543,11 +546,30 @@ def gen_middlewares(s):
     if as_bool(s.get("waf_enabled")) or "my-waf" in referenced:
         lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
-    if any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
+    if as_bool(s.get("strip_xff_enabled")) or any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
         lines += ["    strip-xff:", "      headers:", "        customRequestHeaders:", '          X-Forwarded-For: ""']
-    users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]
-    lines += ["    basic-auth:", "      basicAuth:", "        users:"]
-    lines += ["          - " + q(str(u["user"]) + ":" + str(u["hash"])) for u in users]
+    # 用户动态文件（middlewares.yml / external-service.yml）已定义同名对象时不再重复输出，
+    # 避免 Traefik 每次热加载刷 "already configured, skipping" 告警。
+    external = set()
+    dyn_dir = Path(os.environ.get("TRIM_DATA_SHARE_PATHS", "/data").split(":")[0]) / "dynamic"
+    if dyn_dir.is_dir():
+        for fp in dyn_dir.glob("*.y*ml"):
+            if fp.name.startswith("zz-generated-"):
+                continue
+            try:
+                txt = fp.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
+                continue
+            for key in ("basic-auth", "insecure-skip", "secure-headers"):
+                if re.search(r"^\s{4}" + re.escape(key) + r":", txt, re.M):
+                    external.add(key)
+    if "basic-auth" not in external:
+        users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]
+        lines += ["    basic-auth:", "      basicAuth:", "        users:"]
+        lines += ["          - " + q(str(u["user"]) + ":" + str(u["hash"])) for u in users]
+    lines += ["    dash-root:", "      redirectRegex:",
+              "        regex: " + q("^(https?://[^/]+)/$"),
+              "        replacement: " + q("${1}/dashboard/"), "        permanent: true"]
     if as_bool(s["wizard_dashboard_enable"]) and s["wizard_dashboard_pass"]:
         h = hash_password(s["wizard_dashboard_pass"])
         lines += ["    dash-auth:", "      basicAuth:", "        users:",
@@ -570,22 +592,24 @@ def gen_middlewares(s):
         elif typ == "redirectRegex":
             lines += ["      redirectRegex:", "        regex: " + q(p.get("regex", "")),
                       "        replacement: " + q(p.get("replacement", "")), "        permanent: true"]
-    lines += ["  serversTransports:", "    insecure-skip:", "      insecureSkipVerify: true",
-              "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
-    lines += ["        - " + c for c in s["tls_curves"]]
+    if "insecure-skip" not in external:
+        lines += ["  serversTransports:", "    insecure-skip:", "      insecureSkipVerify: true",
+                  "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
+        lines += ["        - " + c for c in s["tls_curves"]]
     return lines
 
 
 def gen_dashboard(s):
     if not as_bool(s["wizard_dashboard_enable"]) or not s["wizard_dashboard_pass"]:
         return []
-    host = "traefik." + s["wizard_base_domain"]
+    hosts = expand_domains(["traefik." + s["wizard_base_domain"]], s)
+    host_rule = " || ".join("Host(" + BT + h + BT + ")" for h in hosts)
     return [
         "# 远程 Dashboard（HTTPS + BasicAuth）—— 由统一生成器产出", "http:", "  routers:", "    dashboard:",
         "      entryPoints: [websecure]",
-        "      rule: " + q("Host(" + BT + host + BT + ") && PathPrefix(" + BT + "/dashboard" + BT + ")"),
+        "      rule: " + q("(" + host_rule + ") && (PathPrefix(" + BT + "/dashboard" + BT + ") || PathPrefix(" + BT + "/api" + BT + ") || Path(" + BT + "/" + BT + "))"),
         "      service: api@internal", "      middlewares:", "        - global-security@file",
-        "        - dash-auth@file",
+        "        - dash-root@file", "        - dash-auth@file",
     ] + route_tls(s) + ["      priority: 100"]
 
 

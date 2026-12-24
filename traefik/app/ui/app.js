@@ -54,6 +54,33 @@ function subHost(sub, base) {
   if (!s) return base;
   return s.indexOf(".") > 0 ? s : s + "." + base;
 }
+function httpsPort() {
+  const p = String(cfg.https_port || "");
+  return p && p !== "443" ? ":" + p : "";
+}
+function urlOf(host, path) {
+  return "https://" + host + httpsPort() + (path || "");
+}
+function aliasHosts(host) {
+  const dom = ov.domain || {};
+  const base = String(dom.base || cfg.wizard_base_domain || "").replace(/^\.|\.$/g, "").toLowerCase();
+  const fnos = String(dom.fnos_host || cfg.wizard_fnos_host || "").toLowerCase();
+  const aliases = (dom.aliases || cfg.domain_aliases || []).map(a => String(a).replace(/^\.|\.$/g, "").toLowerCase()).filter(Boolean);
+  const depth = base ? base.split(".").length : 0;
+  const bases = aliases.filter(a => a !== base && (!depth || a.split(".").length === depth));
+  const h = String(host || "").replace(/^\.|\.$/g, "").toLowerCase();
+  const out = [];
+  const add = c => { if (c && c !== h && out.indexOf(c) < 0) out.push(c); };
+  for (const a of bases) {
+    if (h === base) add(a);
+    else if (h.endsWith("." + base)) add(h.slice(0, -base.length) + a);
+    else if (h === fnos || h === "fn." + base) { add("fn." + a); add(a); }
+  }
+  return out;
+}
+function urlsFor(host, path) {
+  return [urlOf(host, path)].concat(aliasHosts(host).map(a => urlOf(a, path)));
+}
 function copyText(s) {
   const done = () => toast("已复制：" + s);
   const fallback = () => {
@@ -78,15 +105,16 @@ function copyText(s) {
   } else fallback();
 }
 function midNames() {
-  const list = ["global-security", "basic-auth", "strip-xff"];
+  const list = ["global-security", "basic-auth"];
   (cfg.middleware_profiles || []).forEach(p => { if (list.indexOf(p.name) < 0) list.push(p.name); });
   (ov.available_middlewares || []).forEach(n => {
-    if (n !== "global-security" && n !== "basic-auth" && list.indexOf(n) < 0) list.push(n);
+    if (n !== "global-security" && n !== "basic-auth" && n !== "strip-xff" && list.indexOf(n) < 0) list.push(n);
   });
   return list;
 }
 function midChips(scope, key, selected, noDefault) {
-  const cur = (selected || []).map(x => String(x).replace("@file", "")).filter(n => n !== "secure-headers" && n !== "global-security");
+  const cur = (selected || []).map(x => String(x).replace("@file", ""))
+    .filter(n => n !== "secure-headers" && n !== "global-security" && n !== "strip-xff");
   const sel = cur.slice();
   if (!noDefault) sel.unshift("global-security");
   return '<div class="chips" data-midgroup="' + esc(scope) + '|' + esc(key) + '">' + midNames().map(n =>
@@ -191,15 +219,16 @@ function fld(id, label, value, hint, type) {
     (hint ? '<span class="hint">' + esc(hint) + '</span>' : '') + '</div>';
 }
 function sourceTag(s) {
-  const map = {fnos:"飞牛主页", wildcard:"泛域名", appcenter:"App Center", docker:"Docker", custom:"自定义", tcp:"TCP 透传"};
+  const map = {fnos:"飞牛主页", wildcard:"泛域名", appcenter:"App Center", docker:"Docker", "docker-label":"Docker 标签", custom:"自定义", tcp:"TCP 透传"};
   return '<span class="badge blue">' + esc(map[s] || s) + '</span>';
 }
 function pageOverview() {
   const fnos = ov.fnos || {}, trk = ov.traefik || {}, dom = ov.domain || {}, proxies = ov.proxies || [];
   const entries = [];
-  if (dom.fnos_host) entries.push(["飞牛主页", "https://" + dom.fnos_host]);
+  if (dom.fnos_host) urlsFor(dom.fnos_host, "").forEach(u => entries.push(["飞牛主页", u]));
   if (cfg.wizard_dashboard_enable === "true" && dom.base) entries.push(["Traefik Dashboard", ov.dashboardUrl]);
-  proxies.filter(p => p.enabled && p.source !== "tcp").forEach(p => (p.domains || []).slice(0, 1).forEach(d => entries.push([p.name, "https://" + d + (p.path_prefix || "")])));
+  proxies.filter(p => p.enabled && p.source !== "tcp" && p.source !== "fnos" && p.source !== "wildcard")
+    .forEach(p => (p.domains || []).slice(0, 1).forEach(d => urlsFor(d, p.path_prefix || "").forEach(u => entries.push([p.name, u]))));
   return '<div class="card"><h2>运行概览</h2><div class="grid">' +
     stat("Traefik", trk.ok ? "在线 · " + (trk.routers || []).length + " 路由" : "未就绪") +
     stat("HTTP / HTTPS 入口", (cfg.http_port || "-") + " / " + (cfg.https_port || "-")) +
@@ -213,12 +242,17 @@ function pageOverview() {
     '<div class="row"><input id="filterProxies" class="filterInput" placeholder="筛选代理名称 / 域名 / 目标…" value="' + esc(proxyFilter) + '"></div>' +
     '<div class="item-list" id="proxyList">' + (proxies.length ? proxies.map(p =>
       '<div class="item" data-filter="' + esc((p.name + " " + (p.domains || []).join(" ") + " " + (p.target || "") + " " + (p.source || "")).toLowerCase()) + '"><div class="item-head">' + sourceTag(p.source) + '<span class="name">' + esc(p.name) + '</span>' +
-      '<span class="meta"><code>' + esc((p.domains || []).join(" || ") + (p.path_prefix || "")) + '</code> → <code>' + esc(p.target) + '</code></span>' +
-      '<span class="badge ' + (p.active ? "ok" : "warn") + '">' + (p.active ? "已加载" : "未加载") + '</span>' +
+      '<span class="meta"><code>' + esc((p.domains || []).map(d => urlOf(d, p.path_prefix || "")).join(" || ")) + '</code> → <code>' + esc(p.target) + '</code></span>' +
+      '<span class="badge ' + (p.active ? "ok" : "warn") + '">' + (p.active ? "已代理" : "未加载") + '</span>' +
       (p.source === "fnos" || p.source === "wildcard" ? '<button class="ghost sm" data-go="entry">配置</button>' :
+        p.source === "docker-label" ? '<span class="badge">标签管理</span>' :
         '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="' + (p.enabled ? "true" : "false") + '">' + (p.enabled ? "停用" : "启用") + '</button>' +
         '<button class="ghost sm delProxy" data-id="' + esc(p.id) + '">' + esc(tr("del")) + '</button>') +
-      '</div><div class="item-body muted">中间件：' + esc((p.middlewares || []).join(", ") || "默认 secure-headers") + ' · 优先级 ' + esc(p.priority || 10) + '</div></div>'
+      '</div><div class="item-body muted">中间件：' + esc((p.middlewares || []).join(", ") || "默认全局") + ' · 优先级 ' + esc(p.priority || 10) +
+      (p.source === "tcp" ? '' : (() => {
+        const al = (p.domains || []).flatMap(d => aliasHosts(d).map(a => urlOf(a, p.path_prefix || "")));
+        return al.length ? '<br>别名 URL：<code>' + esc(al.join(" || ")) + '</code>' : '';
+      })()) + '</div></div>'
     ).join("") : '<div class="muted">暂无代理条目，请到下方各模块添加</div>') + '</div></div>' +
     '<div class="card"><h2>入口速查</h2><div class="item-list">' + (entries.length ? entries.map(([n, u]) =>
       '<div class="item"><div class="item-head"><span class="name">' + esc(n) + '</span><span class="meta"><code>' + esc(u) + '</code></span><button class="ghost sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></div></div>'
@@ -228,8 +262,10 @@ function pageDirectory() {
   const rows = (ov.proxies || []).filter(p => p.enabled && p.source !== "tcp" && p.source !== "wildcard");
   return '<div class="card"><h2>服务目录</h2><p class="sub">' + esc(tr("readOnlyTip")) + '</p><div class="item-list">' +
     (rows.length ? rows.map(p => {
-      const u = "https://" + (p.domains || [])[0] + (p.path_prefix || "");
-      return '<div class="item"><div class="item-head">' + sourceTag(p.source) + '<span class="name">' + esc(p.name) + '</span><span class="meta"><code>' + esc(u) + '</code></span><button class="sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></div></div>';
+      const us = urlsFor((p.domains || [])[0] || "", p.path_prefix || "");
+      return '<div class="item"><div class="item-head">' + sourceTag(p.source) + '<span class="name">' + esc(p.name) + '</span>' +
+        '<span class="meta"><code>' + esc(us.join(" || ")) + '</code></span>' +
+        '<button class="sm copy" data-copy="' + esc(us[0]) + '">' + esc(tr("copy")) + '</button></div></div>';
     }).join("") : '<div class="muted">暂无已发布服务</div>') + '</div></div>';
 }
 function pageEntry() {
@@ -288,13 +324,16 @@ function pageAppCenter() {
     '<div class="item-list" id="acList">' + (apps.length ? apps.map(a => {
       const r = a.proxy_route || {};
       const sub = r.subdomain || a.app_dir.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-      const url = "https://" + subHost(sub, base);
+      const host = subHost(sub, base);
+      const url = urlOf(host, "");
+      const aliases = aliasHosts(host).map(a => urlOf(a, ""));
       const portOk = /^\d{2,5}$/.test(String(a.port));
       return '<div class="item" data-filter="' + esc((a.title + " " + a.app_id + " " + a.app_dir + " " + a.port + " " + (a.container || "")).toLowerCase()) + '"><div class="item-head">' +
         '<span class="name">' + esc(a.title) + '</span>' +
         sourceTag("appcenter") + '<span class="badge">' + esc(a.allUsers ? "所有用户" : "仅管理员") + '</span>' +
         '<span class="meta"><code>' + esc(a.app_id) + '</code> · 端口 ' + esc(a.port || "待填") + ' · ' + esc(a.container || "本机服务") + '</span>' +
         '<button class="ghost sm copy" data-copy="' + esc(url) + '">复制建议 URL</button>' +
+        (aliases.length ? '<button class="ghost sm copy" data-copy="' + esc(aliases.join(" || ")) + '">复制别名 URL</button>' : '') +
         '<button class="ghost sm acToggle" data-id="' + esc(a.app_id) + '">' + (r.enabled ? "展开编辑" : "启用子域名代理") + '</button></div>' +
         '<div class="item-body" style="display:none" data-acbody="' + esc(a.app_id) + '">' +
         '<div class="row">' + fld("acSub_" + a.app_id, "子域名", sub, "自动生成 " + subHost(sub, base)) +
@@ -302,7 +341,8 @@ function pageAppCenter() {
         midChips("ac", a.app_id, r.middlewares || [], r.no_default_headers) +
         '<div class="row"><label class="check"><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> 启用 Traefik 子域名代理</label>' +
         '<button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></div>' +
-        '<p class="sub">建议填入 App Center「自定义 URL」：<code>' + esc(url) + '</code></p></div></div>';
+        '<p class="sub">建议填入 App Center「自定义 URL」：<code>' + esc(url) + '</code>' +
+        (aliases.length ? '<br>别名 URL：<code>' + esc(aliases.join(" || ")) + '</code>' : '') + '</p></div></div>';
     }).join("") : '<div class="muted">未检测到已安装应用</div>') + '</div></div>';
 }
 function pageDocker() {
@@ -342,13 +382,15 @@ function pageCustom() {
   return '<div class="card"><h2>自定义反代理（' + rows.length + '）</h2><p class="sub">代理任意外部 http/https URL。后端若报 invalid_remote_addr，可勾选「strip-xff」清除 X-Forwarded-For。</p>' +
     '<div class="item-list">' + (rows.length ? rows.map(r =>
       '<div class="item"><div class="item-head"><span class="name">' + esc(r.name) + '</span>' +
-      '<span class="meta"><code>' + esc((r.domains || []).join(" || ")) + '</code> → <code>' + esc(r.target) + '</code></span>' +
+      '<span class="meta"><code>' + esc((r.domains || []).map(d => urlOf(d, r.path_prefix || "")).join(" || ")) + '</code> → <code>' + esc(r.target) + '</code></span>' +
       '<span class="badge ' + (r.enabled !== false ? "ok" : "warn") + '">' + (r.enabled !== false ? "启用" : "停用") + '</span>' +
       '<button class="ghost sm cuEdit" data-id="' + esc(r.id || r.name) + '">编辑</button>' +
       '<button class="ghost sm delProxy" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></div>' +
-      '<div class="item-body muted">中间件：' + esc((r.middlewares || []).join(", ") || "默认") + ' · ' + esc(r.servers_transport || "默认 TLS 校验") + '</div></div>'
+      '<div class="item-body muted">中间件：' + esc((r.middlewares || []).join(", ") || "默认全局") + ' · ' + esc(r.servers_transport || "默认 TLS 校验") +
+      (() => { const al = (r.domains || []).flatMap(d => aliasHosts(d).map(a => urlOf(a, r.path_prefix || "")));
+        return al.length ? '<br>别名 URL：<code>' + esc(al.join(" || ")) + '</code>' : ''; })() + '</div></div>'
     ).join("") : '<div class="muted">暂无自定义反代</div>') + '</div>' +
-    '<h3>' + (ed ? "编辑自定义反代" : "新增自定义反代") + '</h3><div class="row">' +
+    '<h3>' + (ed ? "编辑自定义反代" : "新增自定义反代") + '</h3><p class="sub">代理任意外部 http/https URL；后端若报 invalid_remote_addr，请到「中间件」页启用全局「strip-xff」。</p><div class="row">' +
     fld("cu_name", "名称（英文）", ed ? ed.name : "") + fld("cu_sub", "子域名（或完整域名）", ed ? (ed.subdomain || (ed.domains || [])[0] || "") : "") +
     fld("cu_url", "外部 URL（http/https）", ed ? ed.target : "https://192.168.1.10:8006") + fld("cu_prefix", "路径前缀（可选）", ed ? (ed.path_prefix || "") : "") + '</div>' +
     midChips("cu", "new", ed ? ed.middlewares : [], ed ? ed.no_default_headers : false) +
@@ -386,6 +428,7 @@ function pageMiddlewares() {
     '<label class="check"><input type="checkbox" id="cors_enabled" ' + (cfg.cors_enabled ? "checked" : "") + '> CORS 响应头</label>' +
     '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件（真实客户端 IP）</label>' +
     '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件</label>' +
+    '<label class="check"><input type="checkbox" id="strip_xff_enabled" ' + (cfg.strip_xff_enabled ? "checked" : "") + '> strip-xff（全局清除 X-Forwarded-For；后端报 invalid_remote_addr 时启用）</label>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
     '<div class="card"><h2>TCP 透传（HostSNI 与飞牛主页一致）</h2><div class="item-list">' +
     (routes.filter(r => r.source === "tcp").map(r =>
@@ -476,6 +519,7 @@ async function saveConfig() {
     f.wizard_dashboard_user = val("wizard_dashboard_user");
     if (val("wizard_dashboard_pass")) f.wizard_dashboard_pass = val("wizard_dashboard_pass");
     f.cors_enabled = chk("cors_enabled"); f.xff_fix_enabled = chk("xff_fix_enabled"); f.waf_enabled = chk("waf_enabled");
+    f.strip_xff_enabled = chk("strip_xff_enabled");
   }
   await post("/config", f);
 }
