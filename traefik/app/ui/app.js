@@ -81,6 +81,11 @@ function aliasHosts(host) {
 function urlsFor(host, path) {
   return [urlOf(host, path)].concat(aliasHosts(host).map(a => urlOf(a, path)));
 }
+function linkOf(u) {
+  const s = String(u || "");
+  if (!/^https?:\/\//i.test(s)) return '<code>' + esc(s) + '</code>';
+  return '<a href="' + esc(s) + '" target="_blank" rel="noopener">' + esc(s) + '</a>';
+}
 function copyText(s) {
   const done = () => toast("已复制：" + s);
   const fallback = () => {
@@ -142,7 +147,38 @@ function openFnSettings() {
 }
 
 // 静态按钮先绑定，避免任何初始化等待期间出现“点击没反应”
-document.getElementById("btnRefresh").onclick = () => load();
+let busy = false;
+async function refreshAll(showMsg) {
+  if (busy) return;
+  busy = true;
+  const b = document.getElementById("btnRefresh");
+  if (b) { b.disabled = true; b.textContent = "刷新中…"; }
+  try { await load(); if (showMsg) toast("已刷新"); }
+  finally {
+    busy = false;
+    if (b) { b.disabled = false; b.textContent = tr("refresh"); }
+  }
+}
+async function restartTraefik() {
+  if (busy) return;
+  if (!confirm("重启 Traefik 容器？期间网站会短暂中断几秒。")) return;
+  busy = true;
+  const b = document.getElementById("btnRestart");
+  if (b) { b.disabled = true; b.textContent = "重启中…"; }
+  try {
+    await api("/restart", "POST", {});
+    toast("Traefik 已重启");
+    await new Promise(r => setTimeout(r, 1500));
+    await load();
+  } catch (e) { toast("重启失败: " + e.message, true); }
+  finally {
+    busy = false;
+    if (b) { b.disabled = false; b.textContent = tr("restart"); }
+  }
+}
+document.getElementById("btnRefresh").onclick = () => refreshAll(true);
+const _btnRestart = document.getElementById("btnRestart");
+if (_btnRestart) _btnRestart.onclick = restartTraefik;
 document.getElementById("btnSettings").onclick = openFnSettings;
 
 function init() {
@@ -242,7 +278,7 @@ function pageOverview() {
     '<div class="row"><input id="filterProxies" class="filterInput" placeholder="筛选代理名称 / 域名 / 目标…" value="' + esc(proxyFilter) + '"></div>' +
     '<div class="item-list" id="proxyList">' + (proxies.length ? proxies.map(p =>
       '<div class="item" data-filter="' + esc((p.name + " " + (p.domains || []).join(" ") + " " + (p.target || "") + " " + (p.source || "")).toLowerCase()) + '"><div class="item-head">' + sourceTag(p.source) + '<span class="name">' + esc(p.name) + '</span>' +
-      '<span class="meta"><code>' + esc((p.domains || []).map(d => urlOf(d, p.path_prefix || "")).join(" || ")) + '</code> → <code>' + esc(p.target) + '</code></span>' +
+      '<span class="meta">' + (p.domains || []).map(d => linkOf(urlOf(d, p.path_prefix || ""))).join(" || ") + ' → ' + linkOf(p.target) + '</span>' +
       '<span class="badge ' + (p.active ? "ok" : "warn") + '">' + (p.active ? "已代理" : "未加载") + '</span>' +
       (p.source === "fnos" || p.source === "wildcard" ? '<button class="ghost sm" data-go="entry">配置</button>' :
         p.source === "docker-label" ? '<span class="badge">标签管理</span>' :
@@ -251,11 +287,13 @@ function pageOverview() {
       '</div><div class="item-body muted">中间件：' + esc((p.middlewares || []).join(", ") || "默认全局") + ' · 优先级 ' + esc(p.priority || 10) +
       (p.source === "tcp" ? '' : (() => {
         const al = (p.domains || []).flatMap(d => aliasHosts(d).map(a => urlOf(a, p.path_prefix || "")));
-        return al.length ? '<br>别名 URL：<code>' + esc(al.join(" || ")) + '</code>' : '';
+        return al.length ? '<br>别名 URL：' + al.map(linkOf).join(" || ") : '';
       })()) + '</div></div>'
     ).join("") : '<div class="muted">暂无代理条目，请到下方各模块添加</div>') + '</div></div>' +
     '<div class="card"><h2>入口速查</h2><div class="item-list">' + (entries.length ? entries.map(([n, u]) =>
-      '<div class="item"><div class="item-head"><span class="name">' + esc(n) + '</span><span class="meta"><code>' + esc(u) + '</code></span><button class="ghost sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></div></div>'
+      '<div class="item"><div class="item-head"><span class="name">' + esc(n) + '</span><span class="meta">' + linkOf(u) + '</span>' +
+      '<a class="ghost sm btnlink" href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(tr("open")) + '</a>' +
+      '<button class="ghost sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></div></div>'
     ).join("") : '<div class="muted">尚未配置域名</div>') + '</div></div>';
 }
 function pageDirectory() {
@@ -264,7 +302,8 @@ function pageDirectory() {
     (rows.length ? rows.map(p => {
       const us = urlsFor((p.domains || [])[0] || "", p.path_prefix || "");
       return '<div class="item"><div class="item-head">' + sourceTag(p.source) + '<span class="name">' + esc(p.name) + '</span>' +
-        '<span class="meta"><code>' + esc(us.join(" || ")) + '</code></span>' +
+        '<span class="meta">' + us.map(linkOf).join(" || ") + '</span>' +
+        '<a class="ghost sm btnlink" href="' + esc(us[0]) + '" target="_blank" rel="noopener">' + esc(tr("open")) + '</a>' +
         '<button class="sm copy" data-copy="' + esc(us[0]) + '">' + esc(tr("copy")) + '</button></div></div>';
     }).join("") : '<div class="muted">暂无已发布服务</div>') + '</div></div>';
 }
@@ -272,7 +311,8 @@ function pageEntry() {
   const fnos = ov.fnos || {}, dom = ov.domain || {}, fw = (fnos.firewall_ports || []).join(", ");
   return '<div class="card"><h2>飞牛系统只读信息</h2><div class="grid">' +
     stat("HTTP 主入口", fnos.http_port) + stat("HTTPS 主入口", fnos.https_port) +
-    stat("强制 HTTPS", fnos.force_https ? "开" : "关") + stat("防火墙端口", fw) +
+    stat("HTTPS Only（Traefik）", (cfg.wizard_https_only === "true" || cfg.wizard_https_only === true) ? "开" : "关") +
+    stat("飞牛系统强制 HTTPS", fnos.force_https ? "开" : "关") + stat("防火墙端口", fw) +
     '</div><p class="sub">网关证书映射：' + esc((fnos.gateway_hosts || []).map(x => x.host).join(", ") || "无") + '</p></div>' +
     '<div class="card"><h2>域名与入口</h2><p class="sub">基础域名用于泛域名与子域名后缀；飞牛主页域名与 TCP HostSNI 保持一致。</p>' +
     '<div class="row">' + fld("wizard_base_domain", "基础域名（泛域名后缀）", cfg.wizard_base_domain || dom.base, "如 230126.best") +
@@ -332,6 +372,7 @@ function pageAppCenter() {
         '<span class="name">' + esc(a.title) + '</span>' +
         sourceTag("appcenter") + '<span class="badge">' + esc(a.allUsers ? "所有用户" : "仅管理员") + '</span>' +
         '<span class="meta"><code>' + esc(a.app_id) + '</code> · 端口 ' + esc(a.port || "待填") + ' · ' + esc(a.container || "本机服务") + '</span>' +
+        '<a class="btnlink" href="' + esc(url) + '" target="_blank" rel="noopener">打开</a>' +
         '<button class="ghost sm copy" data-copy="' + esc(url) + '">复制建议 URL</button>' +
         (aliases.length ? '<button class="ghost sm copy" data-copy="' + esc(aliases.join(" || ")) + '">复制别名 URL</button>' : '') +
         '<button class="ghost sm acToggle" data-id="' + esc(a.app_id) + '">' + (r.enabled ? "展开编辑" : "启用子域名代理") + '</button></div>' +
@@ -341,54 +382,64 @@ function pageAppCenter() {
         midChips("ac", a.app_id, r.middlewares || [], r.no_default_headers) +
         '<div class="row"><label class="check"><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> 启用 Traefik 子域名代理</label>' +
         '<button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></div>' +
-        '<p class="sub">建议填入 App Center「自定义 URL」：<code>' + esc(url) + '</code>' +
-        (aliases.length ? '<br>别名 URL：<code>' + esc(aliases.join(" || ")) + '</code>' : '') + '</p></div></div>';
+        '<p class="sub">建议填入 App Center「自定义 URL」：' + linkOf(url) +
+        (aliases.length ? '<br>别名 URL：' + aliases.map(linkOf).join(" || ") : '') + '</p></div></div>';
     }).join("") : '<div class="muted">未检测到已安装应用</div>') + '</div></div>';
 }
 function pageDocker() {
   const labelCount = dock.filter(c => c.label_routed).length;
-  return '<div class="card"><h2>Docker 自动发现（' + dock.length + '）</h2>' +
-    '<p class="sub">包含通过 <code>traefik.enable</code> 标签启用的容器（' + labelCount + ' 个，已由 Docker provider 直接生效，无需在此重复建文件路由）。其余容器统一走 trim-default 网络：同网络用容器名直连，其他用 host.docker.internal。</p>' +
-    '<div class="row"><input id="filterDocker" class="filterInput" placeholder="筛选容器 / 镜像 / 标签规则…" value="' + esc(dockFilter) + '"></div>' +
-    '<div class="item-list" id="dkList">' + (dock.length ? dock.map(c => {
-      const r = c.proxy_route || {};
-      const ports = c.ports || [];
-      const sub = r.subdomain || c.name.toLowerCase().replace(/[^a-z0-9-]/g, "-");
-      const ftext = (c.name + " " + c.image + " " + c.traefik_rule + " " + (c.label_routes || []).map(x => x.rule).join(" ")).toLowerCase();
-      return '<div class="item" data-filter="' + esc(ftext) + '"><div class="item-head">' +
-        '<span class="name">' + esc(c.name) + '</span>' + sourceTag("docker") +
-        (c.label_routed ? '<span class="badge blue">标签已启用</span>' : '') +
-        (c.state !== "running" ? '<span class="badge warn">' + esc(c.status || c.state) + '</span>' : '') +
-        '<span class="meta">' + esc(c.image) + ' · ' + esc((c.networks || []).join(", ")) + '</span>' +
-        '<span class="badge ' + (r.enabled ? "ok" : "") + '">' + (r.enabled ? "已代理" : "未代理") + '</span>' +
-        '<button class="ghost sm dkToggle" data-name="' + esc(c.name) + '">展开配置</button></div>' +
-        (c.label_routed ? '<div class="item-body" style="padding-top:6px">' + (c.label_routes || []).map(x =>
-          '<div class="muted">标签路由 <code>' + esc(x.name) + '</code>：<code>' + esc(x.rule) + '</code></div>').join("") + '</div>' : '') +
-        '<div class="item-body" style="display:none" data-dkbody="' + esc(c.name) + '">' +
-        '<div class="row">' +
-        '<div class="field"><label>代理端口</label><select class="dkPort" data-name="' + esc(c.name) + '">' +
-        (ports.length ? ports.map(p => '<option value="' + (p.public || p.private) + '" ' + (String(r.meta && r.meta.port) === String(p.public || p.private) ? "selected" : "") + '>' + (p.public ? "宿主 " + p.public + " → " : "内部 ") + p.private + '</option>').join("") : '<option value="">无端口</option>') +
-        '</select></div>' +
-        fld("dkSub_" + c.name, "子域名", sub) +
-        '</div>' + midChips("dk", c.name, r.middlewares || [], r.no_default_headers) +
-        '<div class="row"><label class="check"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 启用反代</label>' +
-        '<button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button></div>' +
-        '<p class="sub">目标：<code>' + esc(c.recommended_target || "") + '</code></p></div></div>';
-    }).join("") : '<div class="muted">无容器</div>') + '</div></div>';
+  const groups = {};
+  dock.forEach(c => { const g = c.compose_project || ""; (groups[g] = groups[g] || []).push(c); });
+  const keys = Object.keys(groups).sort((a, b) => (a === "" ? 1 : 0) - (b === "" ? 1 : 0) || a.localeCompare(b));
+  const renderItem = c => {
+    const r = c.proxy_route || {};
+    const ports = c.ports || [];
+    const sub = r.subdomain || c.name.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+    const ftext = (c.name + " " + c.image + " " + c.traefik_rule + " " + (c.compose_project || "") + " " + (c.label_routes || []).map(x => x.rule).join(" ")).toLowerCase();
+    return '<div class="item" data-filter="' + esc(ftext) + '"><div class="item-head">' +
+      '<span class="name">' + esc(c.name) + '</span>' + sourceTag("docker") +
+      (c.label_routed ? '<span class="badge blue">标签已启用</span>' : '') +
+      (c.state !== "running" ? '<span class="badge warn">' + esc(c.status || c.state) + '</span>' : '') +
+      '<span class="meta">' + esc(c.image) + ' · ' + esc((c.networks || []).join(", ")) + '</span>' +
+      '<span class="badge ' + (r.enabled || c.label_routed ? "ok" : "") + '">' + (r.enabled || c.label_routed ? "已代理" : "未代理") + '</span>' +
+      '<button class="ghost sm dkToggle" data-name="' + esc(c.name) + '">展开配置</button></div>' +
+      (c.label_routed ? '<div class="item-body" style="padding-top:6px">' + (c.label_routes || []).map(x =>
+        '<div class="muted">标签路由 <code>' + esc(x.name) + '</code>：<code>' + esc(x.rule) + '</code></div>').join("") + '</div>' : '') +
+      '<div class="item-body" style="display:none" data-dkbody="' + esc(c.name) + '">' +
+      '<div class="row">' +
+      '<div class="field"><label>代理端口</label><select class="dkPort" data-name="' + esc(c.name) + '">' +
+      (ports.length ? ports.map(p => '<option value="' + (p.public || p.private) + '" ' + (String((r.meta && r.meta.port) || "") === String(p.public || p.private) ? "selected" : "") + '>' + (p.public ? "宿主 " + p.public + " → " : "内部 ") + p.private + '</option>').join("") : '<option value="">无端口</option>') +
+      '</select></div>' +
+      fld("dkSub_" + c.name, "子域名", sub) +
+      '</div>' + midChips("dk", c.name, r.middlewares || [], r.no_default_headers) +
+      '<div class="row"><label class="check"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 启用反代</label>' +
+      '<button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button>' +
+      (r.id ? '<button class="ghost sm delProxy" data-id="' + esc(r.id) + '">删除代理</button>' : '') + '</div>' +
+      '<p class="sub">目标：<code>' + esc(c.recommended_target || "") + '</code></p></div></div>';
+  };
+  return '<div class="card"><h2>Docker 自动发现（' + dock.length + '，' + keys.length + ' 个 compose 分组）</h2>' +
+    '<p class="sub">按 Docker Compose 项目分组。包含通过 <code>traefik.enable</code> 标签启用的容器（' + labelCount + ' 个，已由 Docker provider 直接生效，无需在此重复建文件路由）。其余容器统一走 trim-default 网络：同网络用容器名直连，其他用 host.docker.internal。</p>' +
+    '<div class="row"><input id="filterDocker" class="filterInput" placeholder="筛选 compose / 容器 / 镜像 / 标签规则…" value="' + esc(dockFilter) + '"></div>' +
+    '<div id="dkList">' + (dock.length ? keys.map(g =>
+      '<div class="group-wrap" data-group="' + esc(String(g || "ungrouped").toLowerCase()) + '">' +
+      '<div class="group-title">compose 项目：' + esc(g || "未分组 / 独立容器") + '（' + groups[g].length + '）</div>' +
+      '<div class="item-list">' + groups[g].map(renderItem).join("") + '</div></div>'
+    ).join("") : '<div class="muted">无容器</div>') + '</div></div>';
 }
 function pageCustom() {
   const rows = (cfg.routes || []).filter(r => r.source === "custom");
   const ed = editCustomId ? rows.find(r => (r.id || r.name) === editCustomId) : null;
-  return '<div class="card"><h2>自定义反代理（' + rows.length + '）</h2><p class="sub">代理任意外部 http/https URL。后端若报 invalid_remote_addr，可勾选「strip-xff」清除 X-Forwarded-For。</p>' +
+  return '<div class="card"><h2>自定义反代理（' + rows.length + '）</h2><p class="sub">代理任意外部 http/https URL。后端若报 invalid_remote_addr，请到「中间件」页启用全局「strip-xff」。</p>' +
     '<div class="item-list">' + (rows.length ? rows.map(r =>
       '<div class="item"><div class="item-head"><span class="name">' + esc(r.name) + '</span>' +
-      '<span class="meta"><code>' + esc((r.domains || []).map(d => urlOf(d, r.path_prefix || "")).join(" || ")) + '</code> → <code>' + esc(r.target) + '</code></span>' +
+      '<span class="meta">' + (r.domains || []).map(d => linkOf(urlOf(d, r.path_prefix || ""))).join(" || ") + ' → ' + linkOf(r.target) + '</span>' +
+      '<a class="btnlink" href="' + esc(urlOf((r.domains || [])[0] || "", r.path_prefix || "")) + '" target="_blank" rel="noopener">打开</a>' +
       '<span class="badge ' + (r.enabled !== false ? "ok" : "warn") + '">' + (r.enabled !== false ? "启用" : "停用") + '</span>' +
       '<button class="ghost sm cuEdit" data-id="' + esc(r.id || r.name) + '">编辑</button>' +
       '<button class="ghost sm delProxy" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></div>' +
       '<div class="item-body muted">中间件：' + esc((r.middlewares || []).join(", ") || "默认全局") + ' · ' + esc(r.servers_transport || "默认 TLS 校验") +
       (() => { const al = (r.domains || []).flatMap(d => aliasHosts(d).map(a => urlOf(a, r.path_prefix || "")));
-        return al.length ? '<br>别名 URL：<code>' + esc(al.join(" || ")) + '</code>' : ''; })() + '</div></div>'
+        return al.length ? '<br>别名 URL：' + al.map(linkOf).join(" || ") : ''; })() + '</div></div>'
     ).join("") : '<div class="muted">暂无自定义反代</div>') + '</div>' +
     '<h3>' + (ed ? "编辑自定义反代" : "新增自定义反代") + '</h3><p class="sub">代理任意外部 http/https URL；后端若报 invalid_remote_addr，请到「中间件」页启用全局「strip-xff」。</p><div class="row">' +
     fld("cu_name", "名称（英文）", ed ? ed.name : "") + fld("cu_sub", "子域名（或完整域名）", ed ? (ed.subdomain || (ed.domains || [])[0] || "") : "") +
@@ -419,7 +470,8 @@ function pageMiddlewares() {
     fld("mp_val", "值（headers: k=v 逗号分隔；prefix: /app；fixHost: 域名；redirect: 正则=>替换）", "") + '</div>' +
     '<button id="btnAddProfile">添加预设</button></div>' +
     '<div class="card"><h2>Dashboard、BasicAuth 与全局开关</h2>' +
-    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (cfg.wizard_dashboard_enable === "true" ? "checked" : "") + '> 启用远程 Dashboard（https://traefik.基础域名/dashboard）</label>' +
+    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (cfg.wizard_dashboard_enable === "true" ? "checked" : "") + '> 启用远程 Dashboard' +
+    (ov.dashboardUrl ? '（<a href="' + esc(ov.dashboardUrl) + '" target="_blank" rel="noopener">' + esc(ov.dashboardUrl) + '</a>）' : '') + '</label>' +
     '<div class="row">' + fld("wizard_dashboard_user", "Dashboard 账号", cfg.wizard_dashboard_user || "admin") + fld("wizard_dashboard_pass", "Dashboard 密码（留空保持原密码）", "") + '</div>' +
     '<h3>BasicAuth 用户</h3><p class="sub">' + esc(users.map(u => u.user).join(", ") || "暂无") + '</p>' +
     '<div class="row">' + fld("ba_user", "用户名", "") + fld("ba_pass", "密码（至少 6 位）", "") + '<button id="btnAddUser">' + esc(tr("add")) + '</button></div>' +
@@ -457,15 +509,16 @@ function pageLogs() {
     stat("Routers", (trk.routers || []).length) + stat("Services", (trk.services || []).length) +
     stat("Middlewares", (trk.middlewares || []).length) + stat("TLS 证书", trk.tls_certs || 0) +
     '</div><p class="sub">' + esc(trk.error || "数据来自 Traefik /api/rawdata") + '</p>' +
-    (ov.dashboardUrl && cfg.wizard_dashboard_enable === "true" ? '<p><button class="ghost" id="btnDash">' + esc(ov.dashboardUrl) + '</button></p>' : "") + '</div>' +
+    (ov.dashboardUrl && cfg.wizard_dashboard_enable === "true" ? '<p>Dashboard：<a id="btnDash" href="' + esc(ov.dashboardUrl) + '" target="_blank" rel="noopener">' + esc(ov.dashboardUrl) + '</a> <button class="ghost sm copy" data-copy="' + esc(ov.dashboardUrl) + '">' + esc(tr("copy")) + '</button></p>' : "") + '</div>' +
     '<div class="card"><h2>日志（data/traefik.log）</h2><button id="btnLogs" class="ghost">' + esc(tr("refresh")) + '</button><pre id="logBox">加载中...</pre></div>';
 }
 function pageSettings() {
-  return '<div class="card"><h2>飞牛系统集成</h2><p class="sub">管理入口 /app/traefik 仅管理员可见；普通用户可通过「Traefik 服务目录」查看已发布地址。</p>' +
+  return '<div class="card"><h2>飞牛系统集成</h2><p class="sub">统一入口 <code>/app/traefik</code>；已移除多余的「服务目录」入口。</p>' +
     '<button id="btnOpenSettings" class="ghost" ' + (hasBridge() ? "" : "disabled") + '>' + esc(tr("fnosSettings")) + '</button>' +
     (!hasBridge() ? '<p class="sub">当前为独立浏览器环境，宿主桥不可用；请在飞牛桌面/App 内打开，或前往应用中心 → 应用设置。</p>' : "") + '</div>' +
     '<div class="card"><h2>数据与升级</h2><p class="sub">配置真相：数据目录 state.json；动态配置为 zz-generated-*.yml；升级保留 external-service.yml 与 certificates/。</p>' +
-    '<button id="btnReload" class="ghost">重新生成并校验</button></div>';
+    '<button id="btnReload" class="ghost">重新生成并校验</button> ' +
+    '<button id="btnRestart2" class="ghost">' + esc(tr("restart")) + '</button></div>';
 }
 function bindPage() {
   document.querySelectorAll(".copy").forEach(b => b.onclick = () => copyText(b.dataset.copy));
@@ -531,6 +584,10 @@ function filterList(listId, keyword) {
   const kw = String(keyword || "").trim().toLowerCase();
   box.querySelectorAll(".item[data-filter]").forEach(el =>
     el.style.display = (!kw || el.dataset.filter.indexOf(kw) >= 0) ? "" : "none");
+  box.querySelectorAll(".group-wrap").forEach(gw => {
+    const any = Array.from(gw.querySelectorAll(".item[data-filter]")).some(el => el.style.display !== "none");
+    gw.style.display = any ? "" : "none";
+  });
 }
 function bindCerts() {
   document.querySelectorAll(".useCert").forEach(b => b.onclick = () => {
@@ -561,10 +618,13 @@ function bindAppCenter() {
     if (!a || !sub || !/^\d{2,5}$/.test(port)) return toast("请填写子域名与有效主机端口", true);
     const name = cleanName(sub);
     const mm = pickedRouteMids("ac", id);
-    post("/routes", {route: {
-      id: "app-" + name, name: name, source: "appcenter", enabled: en, subdomain: sub,
+    const oldId = (a.proxy_route && a.proxy_route.id) || "";
+    const target = (a.recommended_target && String(a.port) === String(port))
+      ? a.recommended_target : "http://host.docker.internal:" + port;
+    post("/routes", {replace_id: oldId, route: {
+      id: oldId || ("app-" + name), name: name, source: "appcenter", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
-      target: "http://host.docker.internal:" + port, entrypoints: ["websecure"], tls: true, priority: 10,
+      target: target, entrypoints: ["websecure"], tls: true, priority: 10,
       middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
       meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port}
     }}, "App Center 代理已保存");
@@ -587,8 +647,9 @@ function bindDocker() {
     const target = (c.networks || []).indexOf("trim-default") >= 0
       ? "http://" + cname + ":" + (sel.private || port) : "http://host.docker.internal:" + port;
     const mm = pickedRouteMids("dk", cname);
-    post("/routes", {route: {
-      id: "dk-" + name, name: name, source: "docker", enabled: en, subdomain: sub,
+    const oldId = (c.proxy_route && c.proxy_route.id) || "";
+    post("/routes", {replace_id: oldId, route: {
+      id: oldId || ("dk-" + name), name: name, source: "docker", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
       target: target, entrypoints: ["websecure"], tls: true, priority: 10,
       middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
@@ -613,7 +674,7 @@ function bindCustom() {
     const mm = pickedRouteMids("cu", "new");
     const old = editCustomId ? (cfg.routes || []).find(r => (r.id || r.name) === editCustomId) : null;
     const route = Object.assign({}, old || {}, {
-      id: "cu-" + name, name: name, source: "custom", enabled: old ? old.enabled !== false : true,
+      id: (old && old.id) || ("cu-" + name), name: name, source: "custom", enabled: old ? old.enabled !== false : true,
       subdomain: val("cu_sub"),
       domains: domains, path_prefix: val("cu_prefix"), strip_prefix: false,
       target: url, entrypoints: ["websecure"], tls: true, priority: 10,
@@ -621,7 +682,7 @@ function bindCustom() {
       servers_transport: chk("cu_insecure") ? "insecure-skip" : ""
     });
     editCustomId = "";
-    post("/routes", {route}, old ? "自定义反代已更新" : "自定义反代已添加");
+    post("/routes", {replace_id: old ? (old.id || old.name) : "", route}, old ? "自定义反代已更新" : "自定义反代已添加");
   };
 }
 function bindMiddlewares() {
@@ -704,12 +765,12 @@ async function fetchLogs() {
 }
 function bindLogs() {
   const b = document.getElementById("btnLogs"); if (b) b.onclick = fetchLogs;
-  const d = document.getElementById("btnDash");
-  if (d) d.onclick = () => { if (hasBridge()) sdk.openURL(ov.dashboardUrl, "_blank").catch(() => copyText(ov.dashboardUrl)); else copyText(ov.dashboardUrl); };
   fetchLogs();
 }
 function bindSettings() {
   document.getElementById("btnOpenSettings").onclick = openFnSettings;
   document.getElementById("btnReload").onclick = () => post("/reload", {}, "已重新生成并校验");
+  const b2 = document.getElementById("btnRestart2");
+  if (b2) b2.onclick = restartTraefik;
 }
 init();

@@ -1,6 +1,6 @@
 export const I18N = {
   'zh-CN': {
-    brandSub:'fnOS', refresh:'刷新', fnosSettings:'飞牛应用设置',
+    brandSub:'fnOS', refresh:'刷新', restart:'重启 Traefik', fnosSettings:'飞牛应用设置', open:'打开',
     navOverview:'总览', navEntry:'入口与飞牛系统', navCerts:'证书与 TLS',
     navAppCenter:'App Center 映射', navDocker:'Docker 自动发现', navCustom:'自定义反代',
     navMiddlewares:'逐路由中间件', navDynamic:'动态配置文件', navLogs:'日志与诊断', navSettings:'设置',
@@ -9,7 +9,7 @@ export const I18N = {
     readOnlyTip:'当前为只读服务目录，仅展示已发布入口。'
   },
   'en-US': {
-    brandSub:'fnOS', refresh:'Refresh', fnosSettings:'fnOS App Settings',
+    brandSub:'fnOS', refresh:'Refresh', restart:'Restart Traefik', fnosSettings:'fnOS App Settings', open:'Open',
     navOverview:'Overview', navEntry:'Entry & fnOS', navCerts:'Certificates & TLS',
     navAppCenter:'App Center Map', navDocker:'Docker Discovery', navCustom:'Custom Proxy',
     navMiddlewares:'Route Middlewares', navDynamic:'Dynamic Files', navLogs:'Logs & Diagnostics', navSettings:'Settings',

@@ -21,7 +21,12 @@
 
 - **首页复制按钮**：`navigator.clipboard` 不可用时回退 `execCommand("copy")`，并始终给出可见反馈。
 - **自定义反代**：新增/编辑/删除/启停；编辑回填名称、子域名、URL、路径前缀、中间件与自签后端选项；后端入口防护误判私网 IP 时勾选全局 `strip-xff`。
+- **顶部操作**：刷新按钮带「刷新中…」反馈并防重复点击；新增「重启 Traefik」按钮（确认后热重启 Traefik 容器，用于插件重新加载）。
 - **筛选与布局**：总览、App Center、Docker 列表均有实时筛选框；Docker 标签路由、已停止容器、只读目录页状态清晰标注。
+- **App Center 单入口**：只保留 traefik.Application 一个入口，移除多余「服务目录」入口。
+- **编辑防重复**：App Center、Docker、自定义反代保存时携带 replace_id，编辑是替换原路由而非新增，避免新旧两条并存；Docker 容器映射按 com.docker.compose.project 选择。
+- **布局与跳转**：修复复选框/选项布局；所有 URL 显示为可点击链接（目标新窗口），并保留复制按钮；App Center、自定义反代提供「打开」按钮。
+- **应用标识**：更新应用 Logo（包内 ICON.PNG / ICON_256.PNG 与界面 logo.png）；应用元数据补充作者 Traefik Labs 与官方文档 https://doc.traefik.io/traefik/，侧栏展示作者与文档链接。
 - **宿主桥保护**：独立浏览器打开时「飞牛应用设置」不再抛错，给出可读提示。
 
 ## 端口与容器
@@ -93,5 +98,5 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.2
+- 当前版本：2.3.3
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

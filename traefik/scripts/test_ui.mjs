@@ -6,7 +6,7 @@ import { pathToFileURL } from "url";
 
 const uiDir = path.resolve(process.argv[2] || "app/ui");
 const indexHtml = fs.readFileSync(path.join(uiDir, "index.html"), "utf8");
-if (!indexHtml.includes('src="/app/traefik/app.js"') || !indexHtml.includes('href="/app/traefik/styles.css"')) {
+if (!indexHtml.includes('src="/app/traefik/app.js"') || !indexHtml.includes('href="/app/traefik/styles.css"') || !indexHtml.includes('src="/app/traefik/logo.png"') || !indexHtml.includes('id="btnRestart"')) {
   console.error("INDEX ASSET PATH FAIL: 必须使用绝对路径 /app/traefik/（网关 URL 无尾斜杠）");
   process.exit(1);
 }
@@ -102,7 +102,7 @@ const data={
     available_middlewares:["global-security","basic-auth","strip-xff"]},
   "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
-  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,label_routes:[{name:"ntfy",rule:"Host(`ntfy.230126.best`)"}]}]},
+  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.230126.best`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,compose_project:"webstack",label_routes:[]}]},
   "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
   "/api/dynamic?file=external-service.yml":{name:"external-service.yml",content:"http:\n  routers: {}",generated:false},
   "/api/logs?lines=300":{lines:["level=info msg=ready"]},
@@ -164,5 +164,14 @@ const ovHtml=document.getElementById("content").innerHTML;
 if(!ovHtml.includes(":50443") || !ovHtml.includes("260123.xyz")) { errs++; console.error("URL PORT/ALIAS FAIL"); }
 if(!ovHtml.includes("docker-label")) { /* label badge is via sourceTag in docker label rows */ }
 show("pageMiddlewares"); if(!document.getElementById("strip_xff_enabled")) { errs++; console.error("GLOBAL STRIP_XFF FAIL"); }
+if(!ovHtml.includes('target="_blank"')) { errs++; console.error("LINK TARGET FAIL"); }
+show("pageDocker"); const dkHtml=document.getElementById("content").innerHTML;
+if(!dkHtml.includes("compose 项目：notify") || !dkHtml.includes("compose 项目：webstack") || !dkHtml.includes("group-wrap")) { errs++; console.error("DOCKER COMPOSE GROUP FAIL"); }
+show("pageCustom"); globalThis.__bind.bindCustom();
+byClass.cuEdit[0].onclick();
+document.getElementById("btnAddCustom").onclick();
+await new Promise(r=>setTimeout(r,30));
+const editPost=posts[posts.length-1];
+if(!editPost || editPost.path!=="/api/routes" || editPost.body.replace_id!=="cu-web" || editPost.body.route.id!=="cu-web") { errs++; console.error("CUSTOM EDIT REPLACE FAIL", JSON.stringify(editPost)); }
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);

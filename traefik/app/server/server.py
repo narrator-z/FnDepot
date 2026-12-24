@@ -130,6 +130,27 @@ def containers():
     return json.loads(body)
 
 
+def unix_post(sock_path, path, timeout=15):
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(sock_path)
+        s.sendall(("POST " + path + " HTTP/1.0\r\nHost: localhost\r\nContent-Length: 0\r\n\r\n").encode())
+        buf = b""
+        while True:
+            chunk = s.recv(65536)
+            if not chunk:
+                break
+            buf += chunk
+            if len(buf) > 1024 * 1024:
+                break
+        head = buf.split(b"\r\n\r\n", 1)[0]
+        status = int(head.split(b"\r\n")[0].split()[1])
+        return status, buf.decode("utf-8", "replace")
+    finally:
+        s.close()
+
+
 def route_by_meta(state, source, key, value):
     for r in state.get("routes", []):
         if r.get("source") == source and (r.get("meta") or {}).get(key) == value:
@@ -201,6 +222,7 @@ def docker_discovery(state):
             "status": c.get("Status", ""),
             "networks": nets, "ports": ports,
             "traefik_enable": labels.get("traefik.enable", ""),
+            "compose_project": labels.get("com.docker.compose.project", ""),
             "label_routes": label_routes,
             "label_routed": bool(label_routes) and str(labels.get("traefik.enable", "true")).lower() != "false",
             "traefik_rule": label_routes[0]["rule"] if label_routes else "",
@@ -420,15 +442,25 @@ def installed_apps(state):
                         pass
                 if not port.isdigit():
                     for cname, c in by_name.items():
-                        if cname.startswith(d.name) or (c.get("Labels") or {}).get("com.docker.compose.project") == d.name:
+                        if ((c.get("Labels") or {}).get("com.docker.compose.project") == d.name) or cname.startswith(d.name):
                             for p in c.get("Ports") or []:
                                 if p.get("PublicPort"):
                                     port = str(p["PublicPort"])
                                     break
                             if port.isdigit():
                                 break
-            cinfo = by_name.get(d.name) or next((c for n, c in by_name.items() if n.startswith(d.name)), None)
+            cinfo = by_name.get(d.name) or next((c for n, c in by_name.items()
+                                                if (c.get("Labels") or {}).get("com.docker.compose.project") == d.name
+                                                or n.startswith(d.name)), None)
             route = route_by_meta(state, "appcenter", "app_id", entry_id)
+            if cinfo and port.isdigit():
+                pub = next((p.get("PublicPort") for p in (cinfo.get("Ports") or [])
+                            if str(p.get("PublicPort")) == str(port)), None)
+                priv = next((p.get("PrivatePort") for p in (cinfo.get("Ports") or [])
+                             if str(p.get("PublicPort")) == str(port) or str(p.get("PrivatePort")) == str(port)), None)
+                target = recommended_target(cinfo, pub, priv or (int(port) if port.isdigit() else None))
+            else:
+                target = ("http://host.docker.internal:" + port) if port.isdigit() else ""
             apps.append({
                 "app_id": entry_id, "app_dir": d.name,
                 "title": next((x for x in (item.get("title"), manifest.get("display_name"))
@@ -438,6 +470,8 @@ def installed_apps(state):
                 "allUsers": item.get("allUsers", False),
                 "container": ((cinfo.get("Names") or [""])[0].lstrip("/")) if cinfo else "",
                 "networks": list((cinfo.get("NetworkSettings") or {}).get("Networks") or {}) if cinfo else [],
+                "compose_project": ((cinfo.get("Labels") or {}).get("com.docker.compose.project", "")) if cinfo else "",
+                "recommended_target": target,
                 "proxy_route": route,
             })
     return {"ok": True, "apps": apps}
@@ -803,9 +837,18 @@ class Handler(BaseHTTPRequestHandler):
                     norm_mids.append(mn)
                 item["middlewares"] = norm_mids
                 item["no_default_headers"] = bool(item.get("no_default_headers"))
+                replace_id = str(body.get("replace_id") or "")
                 state["routes"] = [r for r in state["routes"] if r.get("id") != item["id"] and r.get("name") != item["name"]]
+                if replace_id:
+                    state["routes"] = [r for r in state["routes"] if r.get("id") != replace_id]
                 state["routes"].append(item)
                 return self._send(200, regenerate(state))
+            if rest == "/api/restart":
+                res = regenerate(state)
+                status, resp = unix_post(DOCKER_SOCK, "/containers/traefik/restart")
+                if status >= 400:
+                    raise ValueError("重启 Traefik 容器失败: HTTP %s" % status)
+                return self._send(200, dict(res, restarted=True))
             if rest == "/api/routes/toggle":
                 rid = str(body.get("id", ""))
                 for r in state["routes"]:

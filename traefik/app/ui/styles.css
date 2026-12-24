@@ -4,7 +4,8 @@ html[data-theme="dark"]{--bg:#111621;--panel:#1a2130;--line:#2c3648;--text:#e7ec
 #app{display:flex;min-height:100vh}
 #sidebar{width:212px;flex:none;background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
 .brand{display:flex;align-items:center;gap:10px;padding:18px 16px;border-bottom:1px solid var(--line)}
-.logo{width:34px;height:34px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;font-weight:700;font-size:18px}
+.logo{width:34px;height:34px;border-radius:9px;object-fit:contain;background:var(--bg);flex:none}
+.side-foot a{color:var(--accent);text-decoration:none}.side-foot a:hover{text-decoration:underline}
 .brand small{display:block;color:var(--muted);font-size:11px}
 #nav{padding:10px;flex:1;display:flex;flex-direction:column;gap:3px;overflow-y:auto}
 #nav button{width:100%;text-align:left;border:0;background:transparent;color:var(--text);padding:9px 12px;border-radius:8px;cursor:pointer;font-size:14px}
@@ -23,14 +24,22 @@ main{flex:1;min-width:0}
 .stat{background:var(--bg);border:1px solid var(--line);border-radius:9px;padding:12px 14px}
 .stat label{display:block;color:var(--muted);font-size:12px}.stat strong{font-size:18px;display:block;margin-top:4px;word-break:break-all}
 .row{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap}
-.filterInput{max-width:360px;margin:0 0 12px;background:var(--card)}
+.filterInput{max-width:360px;margin:0 0 12px;background:var(--panel)}
 .field{display:flex;flex-direction:column;gap:5px;margin:0 0 12px;min-width:190px;flex:1}
 .field label{font-size:12px;color:var(--muted)}.field .hint{font-size:11px;color:var(--muted)}
 input,select,textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+input[type=checkbox],input[type=radio]{width:auto;flex:none;margin:0;accent-color:var(--accent);cursor:pointer}
+.check input[type=checkbox],.check input[type=radio]{width:15px;height:15px}
+.chip input[type=checkbox],.chip input[type=radio]{width:14px;height:14px}
 textarea{min-height:180px;font-family:ui-monospace,monospace;font-size:12px;line-height:1.5}
-.check{display:flex;align-items:center;gap:7px;margin:7px 0;cursor:pointer;font-size:13px}
+.check{display:inline-flex;align-items:center;gap:8px;margin:6px 14px 6px 0;cursor:pointer;font-size:13px;max-width:100%}
+.checks{display:flex;flex-wrap:wrap;align-items:center;gap:2px 8px}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.group-title{display:flex;align-items:center;gap:8px;margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--muted)}
+.group-title:first-child{margin-top:2px}
 button{padding:8px 15px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;font:inherit}
-button.ghost{background:transparent;color:var(--text);border-color:var(--line)}button.ghost:hover{border-color:var(--accent);color:var(--accent)}
+button.ghost,.btnlink{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center}
+button.ghost:hover,.btnlink:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
 button.danger{background:var(--danger);border-color:var(--danger)}
 button.sm{padding:5px 10px;font-size:12px}button:disabled{opacity:.45;cursor:not-allowed}
 .badge{padding:2px 9px;border-radius:999px;font-size:11px;background:var(--bg);border:1px solid var(--line);color:var(--muted);white-space:nowrap}
