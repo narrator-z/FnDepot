@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik",
     "platform": "all",
-    "version": "2.2.3",
+    "version": "2.3.0",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -12,7 +12,7 @@
     "isdocker": "true",
     "size": "139.27KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.3/traefik_all.fpk",
-    "changelog": "修复升级后 Traefik 容器数据目录挂载错误（升级回调核对并重建）/data 挂载，避免管理 API 暂不可用；其余同 2.2.2"
+    "changelog": "修复路由被 my-waf/xff 插件缺失禁用（已恢复 WAF/xff-fix 插件声明，中间件真正生效）；别名域名在路由/飞牛主页/泛域名/TCP 全部生效；全局中间件默认应用到所有路由，可逐路由取消；App Center 自动读取应用实际端口；TCP 路由显示已加载并生效；其余同 2.2.3"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

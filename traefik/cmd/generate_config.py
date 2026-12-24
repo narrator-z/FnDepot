@@ -128,6 +128,20 @@ def migrate_state(s):
         s["wizard_fnos_host"] = fnos_host
     if isinstance(s.get("domain_aliases"), str):
         s["domain_aliases"] = [x.strip() for x in s["domain_aliases"].split(",") if x.strip()]
+    s["domain_aliases"] = [
+        str(a).strip().strip(".").lower()
+        for a in (s.get("domain_aliases") or [])
+        if str(a).strip().strip(".")
+    ]
+    # 全局安全链由生成器默认应用到所有 HTTP 路由（生成中间件名 global-security，避免与用户
+    # middlewares.yml 里的 secure-headers 重名冲突）；逐路由不再保存 secure-headers/global-security/xff2realip/my-waf
+    # （my-waf 依赖的 coraza 插件在 traefik:latest 镜像里不存在，会让路由被禁用）
+    for r in s.get("routes", []):
+        if r.get("source") != "tcp":
+            r["middlewares"] = [
+                m for m in (r.get("middlewares") or [])
+                if str(m).replace("@file", "") not in ("secure-headers", "global-security", "xff2realip", "my-waf")
+            ]
     if "tcp_routes" in s:
         for r in s.pop("tcp_routes") or []:
             addr = str(r.get("address") or "")
@@ -267,7 +281,7 @@ def validate_state(s):
             mn = str(m).replace("@file", "")
             if not NAME_RE.fullmatch(mn):
                 die("非法中间件引用 %r" % m)
-            if mn not in profile_names and mn not in ("secure-headers", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf"):
+            if mn not in profile_names and mn not in ("secure-headers", "global-security", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf"):
                 die("路由 %s 引用了不存在的中间件 %s" % (name, mn))
 
 
@@ -275,6 +289,8 @@ def host_rule(domains, path_prefix=""):
     parts = ["Host(" + BT + d + BT + ")" for d in domains]
     rule = " || ".join(parts)
     if path_prefix:
+        if len(parts) > 1:
+            rule = "(" + rule + ")"
         rule += " && PathPrefix(" + BT + path_prefix + BT + ")"
     return rule
 
@@ -309,9 +325,66 @@ def backup_generated(dynamic_dir):
         shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
 
 
+def alias_domains(s):
+    """别名列表；与基础域名同级的别名视为替代基础域名，更长（如完整主机名）的只用于飞牛主页。"""
+    base = str(s.get("wizard_base_domain") or "").strip().strip(".").lower()
+    out = []
+    for a in s.get("domain_aliases") or []:
+        a = str(a).strip().strip(".").lower()
+        if a and a != base and a not in out:
+            out.append(a)
+    return out
+
+
+def base_like_aliases(s):
+    base = str(s.get("wizard_base_domain") or "").strip().strip(".").lower()
+    depth = base.count(".") if base else 0
+    return [a for a in alias_domains(s) if a.count(".") == depth]
+
+
+def alias_hosts(host, s):
+    """把 host 按基础域名后缀替换为别名域名（仅替代型别名）。"""
+    base = str(s.get("wizard_base_domain") or "").strip().strip(".").lower()
+    host = str(host or "").strip().strip(".").lower()
+    if not base or not host:
+        return []
+    out = []
+    for a in base_like_aliases(s):
+        if host == base:
+            cand = a
+        elif host.endswith("." + base):
+            cand = host[:-len(base)] + a
+        else:
+            continue
+        if cand not in out:
+            out.append(cand)
+    return out
+
+
+def expand_domains(domains, s):
+    """路由域名扩展：基础域名的写法都补上别名域名的等价写法。"""
+    out = []
+    for d in domains or []:
+        d = str(d).strip().strip(".").lower()
+        if not d:
+            continue
+        if d not in out:
+            out.append(d)
+        for a in alias_hosts(d, s):
+            if a not in out:
+                out.append(a)
+    return out
+
+
 def fnos_domains(s):
-    domains = [s["wizard_fnos_host"]] if s.get("wizard_fnos_host") else []
-    domains += [d for d in s["domain_aliases"] if d not in domains]
+    domains = []
+    fnos_host = str(s.get("wizard_fnos_host") or "").strip().strip(".")
+    if fnos_host:
+        domains.append(fnos_host)
+        domains += alias_hosts(fnos_host, s)
+    for a in alias_domains(s):
+        if a not in domains:
+            domains.append(a)
     return domains
 
 
@@ -324,7 +397,7 @@ def gen_fnos(s):
         lines += ["    fnos-system-" + proto + ":", "      entryPoints: [" + ep + "]"]
         if domains:
             lines += ["      rule: " + q(host_rule(domains))]
-        lines += ["      service: fnos-system-" + proto, "      middlewares:", "        - secure-headers@file"]
+        lines += ["      service: fnos-system-" + proto, "      middlewares:", "        - global-security@file"]
         if proto == "https":
             lines += route_tls(s)
         lines += ["      priority: 1", ""]
@@ -344,12 +417,17 @@ def gen_fnos(s):
 def gen_wildcard(s):
     if not as_bool(s["wizard_wildcard"]) or not s["wizard_base_domain"]:
         return []
-    base = re.escape(s["wizard_base_domain"])
-    rule = "HostRegexp(" + BT + "{sub:[a-z0-9-]+}." + base + BT + ") || Host(" + BT + s["wizard_base_domain"] + BT + ")"
+    bases = [str(s["wizard_base_domain"]).strip().strip(".").lower()] + base_like_aliases(s)
+    parts = []
+    for b in bases:
+        rb = re.escape(b)
+        parts.append("HostRegexp(" + BT + "{sub:[a-z0-9-]+}." + rb + BT + ")")
+        parts.append("Host(" + BT + b + BT + ")")
+    rule = " || ".join(parts)
     return [
         "# 泛域名兜底路由 —— 由统一生成器产出", "http:", "  routers:", "    wildcard-catchall:",
         "      entryPoints: [websecure]", "      rule: " + q(rule),
-        "      service: fnos-system-https", "      middlewares:", "        - secure-headers@file",
+        "      service: fnos-system-https", "      middlewares:", "        - global-security@file",
     ] + route_tls(s) + ["      priority: 1"]
 
 
@@ -416,11 +494,11 @@ def header_lines(indent):
 def gen_middlewares(s):
     lines = ["# 动态中间件 —— 由统一生成器产出", "http:", "  middlewares:"]
     chain = ["http-header"]
-    if as_bool(s["xff_fix_enabled"]):
-        chain.append("xff2realip@file")
-    if as_bool(s["waf_enabled"]):
-        chain.append("my-waf@file")
-    lines += ["    secure-headers:"]
+    if as_bool(s.get("xff_fix_enabled")):
+        chain.append("xff2realip")
+    if as_bool(s.get("waf_enabled")):
+        chain.append("my-waf")
+    lines += ["    global-security:"]
     if len(chain) > 1:
         lines += ["      chain:", "        middlewares:"] + ["          - " + c for c in chain]
         lines += ["    http-header:"] + header_lines("      ")
@@ -438,15 +516,14 @@ def gen_middlewares(s):
             "        accessControlExposeHeaders:", '          - "*"',
             "        accessControlMaxAge: 100", "        addVaryHeader: true",
         ]
-    # 逐路由引用的插件中间件也必须生成定义，否则 Traefik 热加载失败
     referenced = set()
     for r in s["routes"]:
         if r.get("enabled") is not False:
             for m in (r.get("middlewares") or []):
                 referenced.add(str(m).replace("@file", ""))
-    if as_bool(s["xff_fix_enabled"]) or "xff2realip" in referenced:
+    if as_bool(s.get("xff_fix_enabled")) or "xff2realip" in referenced:
         lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-    if as_bool(s["waf_enabled"]) or "my-waf" in referenced:
+    if as_bool(s.get("waf_enabled")) or "my-waf" in referenced:
         lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
     users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]
@@ -491,7 +568,7 @@ def gen_dashboard(s):
         "# 远程 Dashboard（HTTPS + BasicAuth）—— 由统一生成器产出", "http:", "  routers:", "    dashboard:",
         "      entryPoints: [websecure]",
         "      rule: " + q("Host(" + BT + host + BT + ") && PathPrefix(" + BT + "/dashboard" + BT + ")"),
-        "      service: api@internal", "      middlewares:", "        - secure-headers@file",
+        "      service: api@internal", "      middlewares:", "        - global-security@file",
         "        - dash-auth@file",
     ] + route_tls(s) + ["      priority: 100"]
 
@@ -504,15 +581,19 @@ def gen_routes(s):
     for r in active:
         name = r["name"]
         lines += ["    " + name + ":", "      entryPoints: [" + ", ".join(r.get("entrypoints") or ["websecure"]) + "]",
-                  "      rule: " + q(host_rule(r["domains"], str(r.get("path_prefix", "")))),
+                  "      rule: " + q(host_rule(expand_domains(r.get("domains") or [], s), str(r.get("path_prefix", "")))),
                   "      service: " + name + "-svc"]
         mids = []
+        # 全局安全组（响应头/CORS/xff-fix）默认应用到所有 HTTP 路由；逐路由取消勾选才会关掉
         if not r.get("no_default_headers"):
-            mids.append("secure-headers@file")
+            mids.append("global-security@file")
         if r.get("strip_prefix") and r.get("path_prefix"):
             mids.append("strip-" + name + "@file")
         for m in (r.get("middlewares") or []):
-            full = m if m.endswith("@file") else m + "@file"
+            base_m = str(m).replace("@file", "")
+            if base_m in ("secure-headers", "global-security", "xff2realip", "my-waf"):
+                continue
+            full = base_m + "@file"
             if full not in mids:
                 mids.append(full)
         if mids:
@@ -543,14 +624,16 @@ def gen_tcp(s):
     active = [r for r in s["routes"] if r.get("enabled") is not False and r.get("source") == "tcp"]
     if not active:
         return []
-    sni = s.get("wizard_fnos_host") or s["wizard_base_domain"]
+    hosts = [h for h in fnos_domains(s) if h] or [s.get("wizard_fnos_host") or s["wizard_base_domain"]]
+    rule = " || ".join("HostSNI(" + BT + h + BT + ")" for h in hosts)
     lines = ["# TCP 透传（HostSNI 与飞牛主页一致）—— 由统一生成器产出", "tcp:", "  routers:"]
     for r in active:
         lines += ["    " + r["name"] + ":", "      entryPoints: [" + ", ".join(r.get("entrypoints") or ["websecure"]) + "]",
-                  "      rule: " + q("HostSNI(" + BT + sni + BT + ")"),
+                  "      rule: " + q(rule),
                   "      service: " + r["name"] + "-svc"]
         if r.get("passthrough", True):
             lines += ["      tls:", "        passthrough: true"]
+        lines += ["      priority: " + str(r.get("priority", 100))]
     lines += ["  services:"]
     for r in active:
         addr = str(r["target"]).replace("http://", "").replace("https://", "").rstrip("/")

@@ -57,18 +57,30 @@ function copyText(s) {
   else toast(s);
 }
 function midNames() {
-  const list = (ov.available_middlewares || ["secure-headers", "basic-auth", "xff2realip", "my-waf"]).slice();
+  const list = ["global-security", "basic-auth"];
   (cfg.middleware_profiles || []).forEach(p => { if (list.indexOf(p.name) < 0) list.push(p.name); });
+  (ov.available_middlewares || []).forEach(n => {
+    if (n !== "global-security" && n !== "basic-auth" && list.indexOf(n) < 0) list.push(n);
+  });
   return list;
 }
-function midChips(scope, key, selected) {
-  const cur = (selected || []).map(x => String(x).replace("@file", ""));
+function midChips(scope, key, selected, noDefault) {
+  const cur = (selected || []).map(x => String(x).replace("@file", "")).filter(n => n !== "secure-headers" && n !== "global-security");
+  const sel = cur.slice();
+  if (!noDefault) sel.unshift("global-security");
   return '<div class="chips" data-midgroup="' + esc(scope) + '|' + esc(key) + '">' + midNames().map(n =>
-    '<label class="chip ' + (cur.indexOf(n) >= 0 ? "on" : "") + '"><input type="checkbox" class="mid-chk" value="' + esc(n) + '" ' + (cur.indexOf(n) >= 0 ? "checked" : "") + '>' + esc(n) + '</label>'
+    '<label class="chip ' + (sel.indexOf(n) >= 0 ? "on" : "") + '"><input type="checkbox" class="mid-chk" value="' + esc(n) + '" ' + (sel.indexOf(n) >= 0 ? "checked" : "") + '>' + esc(n) + '</label>'
   ).join("") + '</div>';
 }
 function pickedMids(scope, key) {
   return Array.from(document.querySelectorAll('[data-midgroup="' + scope + "|" + key + '"] .mid-chk:checked')).map(e => e.value);
+}
+function pickedRouteMids(scope, key) {
+  const all = pickedMids(scope, key);
+  return {
+    middlewares: all.filter(n => n !== "global-security"),
+    no_default_headers: all.indexOf("global-security") < 0
+  };
 }
 function openFnSettings() {
   // 宿主桥可能未就绪；直接尝试调用，失败时给出可操作提示，绝不静默无反应
@@ -260,8 +272,8 @@ function pageAppCenter() {
         '<button class="ghost sm acToggle" data-id="' + esc(a.app_id) + '">' + (r.enabled ? "展开编辑" : "启用子域名代理") + '</button></div>' +
         '<div class="item-body" style="display:none" data-acbody="' + esc(a.app_id) + '">' +
         '<div class="row">' + fld("acSub_" + a.app_id, "子域名", sub, "自动生成 " + subHost(sub, base)) +
-        fld("acPort_" + a.app_id, "主机访问端口", portOk ? a.port : "", "原生应用未暴露端口时需手动填写") + '</div>' +
-        midChips("ac", a.app_id, r.middlewares || ["secure-headers"]) +
+        fld("acPort_" + a.app_id, "主机访问端口", portOk ? a.port : "", "已自动读取应用实际端口；读取不到时可手动填写") + '</div>' +
+        midChips("ac", a.app_id, r.middlewares || [], r.no_default_headers) +
         '<div class="row"><label class="check"><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> 启用 Traefik 子域名代理</label>' +
         '<button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></div>' +
         '<p class="sub">建议填入 App Center「自定义 URL」：<code>' + esc(url) + '</code></p></div></div>';
@@ -285,7 +297,7 @@ function pageDocker() {
         (ports.length ? ports.map(p => '<option value="' + (p.public || p.private) + '" ' + (String(r.meta && r.meta.port) === String(p.public || p.private) ? "selected" : "") + '>' + (p.public ? "宿主 " + p.public + " → " : "内部 ") + p.private + '</option>').join("") : '<option value="">无端口</option>') +
         '</select></div>' +
         fld("dkSub_" + c.name, "子域名", sub) +
-        '</div>' + midChips("dk", c.name, r.middlewares || ["secure-headers"]) +
+        '</div>' + midChips("dk", c.name, r.middlewares || [], r.no_default_headers) +
         '<div class="row"><label class="check"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 启用反代</label>' +
         '<button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button></div>' +
         '<p class="sub">目标：<code>http://' + esc((c.recommended_target || "").replace(/^https?:\/\//, "")) + '</code></p></div></div>';
@@ -304,7 +316,7 @@ function pageCustom() {
     '<h3>新增自定义反代</h3><div class="row">' +
     fld("cu_name", "名称（英文）", "") + fld("cu_sub", "子域名（或完整域名）", "") +
     fld("cu_url", "外部 URL（http/https）", "https://192.168.1.10:8006") + fld("cu_prefix", "路径前缀（可选）", "") + '</div>' +
-    midChips("cu", "new", ["secure-headers"]) +
+    midChips("cu", "new", []) +
     '<label class="check"><input type="checkbox" id="cu_insecure"> 后端自签证书（insecureSkipVerify）</label>' +
     '<button id="btnAddCustom">添加自定义反代</button></div>';
 }
@@ -316,7 +328,7 @@ function pageMiddlewares() {
       '<div class="item"><div class="item-head">' + sourceTag(r.source) + '<span class="name">' + esc(r.name) + '</span>' +
       '<span class="meta"><code>' + esc((r.domains || []).join(" || ")) + '</code></span>' +
       '<button class="ghost sm rtMidSave" data-id="' + esc(r.id || r.name) + '">保存中间件</button></div>' +
-      '<div class="item-body">' + midChips("rt", r.id || r.name, r.middlewares) + '</div></div>'
+      '<div class="item-body">' + midChips("rt", r.id || r.name, r.middlewares, r.no_default_headers) + '</div></div>'
     ).join("") : '<div class="muted">暂无路由</div>') + '</div></div>' +
     '<div class="card"><h2>命名中间件预设（' + profiles.length + '）</h2><p class="sub">预设会出现在所有页面的中间件选项中。</p><div class="item-list">' +
     (profiles.length ? profiles.map(p =>
@@ -334,9 +346,10 @@ function pageMiddlewares() {
     '<h3>BasicAuth 用户</h3><p class="sub">' + esc(users.map(u => u.user).join(", ") || "暂无") + '</p>' +
     '<div class="row">' + fld("ba_user", "用户名", "") + fld("ba_pass", "密码（至少 6 位）", "") + '<button id="btnAddUser">' + esc(tr("add")) + '</button></div>' +
     '<h3>全局中间件链</h3>' +
+    '<p class="sub">应用到所有 HTTP 路由（默认开启）；某个路由需单独调整时，到上方该路由的中间件勾选中取消“global-security（全局）”或另选其他项。</p>' +
     '<label class="check"><input type="checkbox" id="cors_enabled" ' + (cfg.cors_enabled ? "checked" : "") + '> CORS 响应头</label>' +
-    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件（加入默认链）</label>' +
-    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件（加入默认链）</label>' +
+    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件（真实客户端 IP）</label>' +
+    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件</label>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
     '<div class="card"><h2>TCP 透传（HostSNI 与飞牛主页一致）</h2><div class="item-list">' +
     (routes.filter(r => r.source === "tcp").map(r =>
@@ -451,11 +464,13 @@ function bindAppCenter() {
     const a = apps.find(x => x.app_id === id);
     if (!a || !sub || !/^\d{2,5}$/.test(port)) return toast("请填写子域名与有效主机端口", true);
     const name = cleanName(sub);
+    const mm = pickedRouteMids("ac", id);
     post("/routes", {route: {
       id: "app-" + name, name: name, source: "appcenter", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
       target: "http://host.docker.internal:" + port, entrypoints: ["websecure"], tls: true, priority: 10,
-      middlewares: pickedMids("ac", id), meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port}
+      middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
+      meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port}
     }}, "App Center 代理已保存");
   });
 }
@@ -474,11 +489,13 @@ function bindDocker() {
     const name = cleanName(sub);
     const target = (c.networks || []).indexOf("trim-default") >= 0
       ? "http://" + cname + ":" + port : "http://host.docker.internal:" + port;
+    const mm = pickedRouteMids("dk", cname);
     post("/routes", {route: {
       id: "dk-" + name, name: name, source: "docker", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
       target: target, entrypoints: ["websecure"], tls: true, priority: 10,
-      middlewares: pickedMids("dk", cname), meta: {container: cname, port: port}
+      middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
+      meta: {container: cname, port: port}
     }}, "Docker 代理已保存");
   });
 }
@@ -488,12 +505,12 @@ function bindCustom() {
     const name = cleanName(val("cu_name") || val("cu_sub"));
     const domains = [subHost(val("cu_sub"), baseDomain())], url = val("cu_url");
     if (!name || !url || domains[0].indexOf(".") < 0) return toast("请填写名称、子域名与外部 URL", true);
-    const mids = pickedMids("cu", "new");
+    const mm = pickedRouteMids("cu", "new");
     post("/routes", {route: {
       id: "cu-" + name, name: name, source: "custom", enabled: true, subdomain: val("cu_sub"),
       domains: domains, path_prefix: val("cu_prefix"), strip_prefix: false,
       target: url, entrypoints: ["websecure"], tls: true, priority: 10,
-      middlewares: mids.length ? mids : ["secure-headers"],
+      middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
       servers_transport: chk("cu_insecure") ? "insecure-skip" : ""
     }}, "自定义反代已添加");
   };
@@ -502,7 +519,8 @@ function bindMiddlewares() {
   document.querySelectorAll(".rtMidSave").forEach(b => b.onclick = () => {
     const rid = b.dataset.id, r = (cfg.routes || []).find(x => (x.id || x.name) === rid);
     if (!r) return;
-    post("/routes", {route: Object.assign({}, r, {middlewares: pickedMids("rt", rid)})}, "中间件已更新");
+    const mm = pickedRouteMids("rt", rid);
+    post("/routes", {route: Object.assign({}, r, {middlewares: mm.middlewares, no_default_headers: mm.no_default_headers})}, "中间件已更新");
   });
   document.querySelectorAll(".delProfile").forEach(b => b.onclick = () => {
     if (confirm("删除中间件预设？")) post("/middlewares/delete", {name: b.dataset.name}, "已删除预设");

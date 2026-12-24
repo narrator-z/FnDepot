@@ -99,7 +99,7 @@ const data={
     fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
     certs:[],alerts:[],proxies:[],domain:{base:"230126.best",fnos_host:"fn.230126.best",aliases:["260123.xyz"],wildcard:false},
-    available_middlewares:["secure-headers","basic-auth","xff2realip","my-waf"]},
+    available_middlewares:["global-security","basic-auth"]},
   "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
   "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null}]},
@@ -126,17 +126,17 @@ show("pageAppCenter"); globalThis.__bind.bindAppCenter();
 ids["acSub_1panel.Application"].value="panel";
 ids["acPort_1panel.Application"].value="18090";
 const acEnable=document.querySelector('.acEnable[data-id="1panel.Application"]'); acEnable.checked=true;
-document.querySelector('[data-midgroup="ac|1panel.Application"] input[value="xff2realip"]').checked=true;
+document.querySelector('[data-midgroup="ac|1panel.Application"] input[value="basic-auth"]').checked=true;
 document.querySelector('.acSave[data-id="1panel.Application"]').onclick();
 show("pageDocker"); globalThis.__bind.bindDocker();
 ids["dkSub_ntfy"].value="ntfy";
 document.querySelector('.dkPort[data-name="ntfy"]').value="12380";
 document.querySelector('.dkEnable[data-name="ntfy"]').checked=true;
-document.querySelector('[data-midgroup="dk|ntfy"] input[value="my-waf"]').checked=true;
+
 document.querySelector('.dkSave[data-name="ntfy"]').onclick();
 show("pageCustom"); globalThis.__bind.bindCustom();
 ids["cu_name"].value="pve"; ids["cu_sub"].value="pve"; ids["cu_url"].value="https://192.168.31.10:8006";
-document.querySelector('[data-midgroup="cu|new"] input[value="secure-headers"]').checked=true;
+
 document.getElementById("btnAddCustom").onclick();
 // Dynamic editor
 show("pageDynamic"); globalThis.__bind.bindPage(); globalThis.__bind.bindDynamic();
@@ -147,7 +147,9 @@ await new Promise(r=>setTimeout(r,50));
 console.log("POSTS",JSON.stringify(posts));
 if(posts.length!==4) { errs++; console.error("POST COUNT FAIL",posts.length); }
 const mids=posts.slice(0,3).map(p=>p.body.route.middlewares);
-if(mids[0].indexOf("xff2realip")<0 || mids[1].indexOf("my-waf")<0){ errs++; console.error("MIDDLEWARE PICK FAIL",JSON.stringify(mids)); }
+if(mids[0].indexOf("basic-auth")<0 || mids[1].length!==0 || mids[2].length!==0){ errs++; console.error("MIDDLEWARE PICK FAIL",JSON.stringify(mids)); }
+if(posts.slice(0,3).some(p=>p.body.route.no_default_headers!==false)){ errs++; console.error("DEFAULT GLOBAL MIDDLEWARE FLAG FAIL"); }
+if(posts.slice(0,3).some(p=>["secure-headers","global-security","xff2realip","my-waf"].some(x=>(p.body.route.middlewares||[]).indexOf(x)>=0))){ errs++; console.error("LEGACY MIDDLEWARE LEAK"); }
 if(posts[3].path!=="/api/dynamic" || posts[3].body.file!=="external-service.yml"){ errs++; console.error("DYNAMIC POST FAIL"); }
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);

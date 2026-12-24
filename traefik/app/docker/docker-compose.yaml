@@ -50,6 +50,8 @@ services:
       - "${TRIM_APPDEST}/server:/app/cmd:ro"
       - "${TRIM_DATA_SHARE_PATHS}:/data"
       - "/vol1/@appcenter:/host/appcenter:ro"
+      - "/var/apps:/host/apps:ro"
+      - "/vol1/@appdata:/host/appdata:ro"
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
       - "/usr/trim/etc/network_gateway_setting.conf:/host/fnos-setting.json:ro"
       - "/usr/trim/etc/network_cert_all.conf:/host/fnos-certs.json:ro"

@@ -7,11 +7,11 @@
 ## v2.1 核心特性
 
 - **统一路由账本**：App Center 映射、Docker 自动发现、自定义外部 URL、TCP 透传统一落在 `state.json` 的 `routes`，总览页汇总全部代理与生效状态。
-- **App Center 应用列表**：只读扫描 `/vol1/@appcenter/*/ui/config` 与容器信息，列出已安装应用（标题、入口、端口、路径、网关前缀、可见性），一键开关 Traefik 子域名代理并复制建议自定义 URL。
+- **App Center 应用列表**：只读扫描 `/vol1/@appcenter/*/ui/config`、`/host/apps`、应用运行配置/日志与容器信息，自动解析应用实际访问端口（如 Gitea/Lucky/OpenList/Vaultwarden/Syncthing/1Panel/Emby），列出已安装应用（标题、入口、端口、路径、网关前缀、可见性），一键开关 Traefik 子域名代理并复制建议自定义 URL。
 - **Docker 交互**：逐容器开关反代、选择端口、设置子域名与中间件，统一走 `trim-default` 网络（同网络容器名直连，其余 `host.docker.internal`）。
 - **自定义外部反代**：任意 http/https 外部 URL + 子域名，支持自签后端 `insecure-skip`。
-- **逐路由中间件**：支持命名中间件预设（headers / stripPrefix / fixHost / redirectRegex）与内置中间件多选。
-- **单域名 + 泛域名**：基础域名 `230126.best` + 飞牛主页 `fn.230126.best` + 可选 `*.230126.best` 兜底；TCP `HostSNI` 始终与飞牛主页一致。
+- **逐路由中间件**：全局中间件链（响应头 + CORS + xff-fix + Coraza WAF）默认应用到所有路由，可逐路由取消全局组或追加 BasicAuth / 命名预设（headers / stripPrefix / fixHost / redirectRegex）。
+- **单域名 + 泛域名 + 别名域名**：基础域名 + 飞牛主页 + 可选泛域名兜底；别名域名作为等价域名，路由/飞牛主页/泛域名/TCP `HostSNI` 自动同时生效。
 - **宿主桥保护**：独立浏览器打开时「飞牛应用设置」不再抛错，给出可读提示。
 
 ## 原有特性
@@ -40,7 +40,7 @@
 |---|---|---|
 | HTTP / HTTPS 入口端口 | 80 / 443 | 飞牛主入口通常 5666/5667（或 16666/56667），80/443 一般空闲；冲突会在 SPA 预检提示 |
 | 基础域名（必填） | - | 如 `nas.example.com`，用于飞牛主页、Dashboard 与路由 Host 匹配 |
-| 别名域名 | 空 | 逗号分隔，生成 `Host(a) || Host(b)` |
+| 别名域名 | 空 | 逗号分隔；与基础域名同级的别名作为替代域名，自动展开到所有路由/飞牛主页/泛域名/TCP SNI |
 | 飞牛系统 HTTP / HTTPS 主入口端口 | 5666 / 5667 | 安装时优先从系统配置读取实际值，用于反代飞牛主页 |
 | TLS 模式 | 飞牛证书中心直挂 | fnos / custom / acme / selfsigned 四种 |
 | 飞牛证书挂载根目录 | `/usr/trim/var/trim_connect/ssls` | 只读挂载到容器 `/cert`；使用用户副本目录时改为实际路径并重启容器 |
@@ -73,7 +73,7 @@
 - `config/privilege` 保持 `run-as=package`；`config/resource` 仅声明 `trim.file.userAccess`、`trim.file.userAcl`、`trim.file.path`、`trim.system.getPlatformConfig`。
 - 控制服务只读挂载 4 份 `/usr/trim/etc/*.conf`（644）；飞牛证书目录仅挂给 traefik 容器（`:ro`），`traefik-ui` 与 SPA 不接触私钥。
 - `docker.sock:ro` 仅用于 GET 容器列表；证书上传走文件名白名单、realpath 边界与 openssl 配对校验；`TRIM_API_TOKEN` 不落盘不下发前端。
-- 官方 `traefik:latest` 不含 Go 构建环境，`coraza-http-wasm-traefik` 与 `xff-fix` 远程插件可加载，本地插件 `traefik-xff-to-xrealip` 需预编译镜像，默认关闭。
+- 静态配置已按参考部署声明 `coraza-http-wasm-traefik`（v0.3.0）与 `xff-fix`（v0.1.2）插件，Traefik 启动时自动从 GitHub 拉取加载；全局中间件中的 WAF / xff-fix 开关默认可用。
 
 ## 构建与验收
 

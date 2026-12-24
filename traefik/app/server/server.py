@@ -25,6 +25,9 @@ SOCKET_PATH = APPDEST / "app.sock"
 PREFIX = "/app/traefik"
 DOCKER_SOCK = "/var/run/docker.sock"
 APP_CENTER_ROOT = Path("/host/appcenter")
+HOST_APPS = Path("/host/apps")
+HOST_APPDATA = Path("/host/appdata")
+_PORT_CACHE = {}
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 BT = chr(96)
@@ -161,8 +164,143 @@ def docker_discovery(state):
     return {"ok": True, "containers": out}
 
 
+_LOG_PORT_RE = re.compile(
+    rb"(?:Rocket has launched from|listening on|Listening on|Uvicorn running on|Server listening on)"
+    rb"\s+https?://[^\s:]+:(\d{2,5})"
+)
+
+
+def _wizard_port(app_dir):
+    """从 /host/apps/<app>/wizard/(upgrade|config|install) 的 port 字段取实际值（Gitea/Lucky 等）。"""
+    for name in ("upgrade", "config", "install"):
+        fp = HOST_APPS / app_dir / "wizard" / name
+        if not fp.is_file():
+            continue
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, list):
+            continue
+        for step in data:
+            if not isinstance(step, dict):
+                continue
+            for item in step.get("items") or []:
+                if isinstance(item, dict) and item.get("field") == "port":
+                    v = str(item.get("initValue") or "").strip()
+                    if v.isdigit() and 1 <= int(v) <= 65535:
+                        return v
+    return ""
+
+
+def _find_json_http_port(obj):
+    if isinstance(obj, dict):
+        v = str(obj.get("http_port") or "").strip()
+        if v.isdigit() and 1 <= int(v) <= 65535:
+            return v
+        for sub in obj.values():
+            got = _find_json_http_port(sub)
+            if got:
+                return got
+    elif isinstance(obj, list):
+        for sub in obj:
+            got = _find_json_http_port(sub)
+            if got:
+                return got
+    return ""
+
+
+def _runtime_config_port(app_dir):
+    """从应用自身配置文件读取实际监听端口（Syncthing config.xml / OpenList config.json）。"""
+    ad = HOST_APPDATA / app_dir
+    for xp in (ad / "config.xml", ad / "data" / "config.xml"):
+        try:
+            if not xp.is_file():
+                continue
+            txt = xp.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        m = re.search(r"<gui\b[^>]*>(.*?)</gui>", txt, re.S)
+        seg = m.group(1) if m else txt
+        am = re.search(r"<address>[^<]*:(\d{2,5})</address>", seg)
+        if am:
+            return am.group(1)
+    for jp in (ad / "data" / "config.json", ad / "config.json"):
+        try:
+            if not jp.is_file():
+                continue
+            d = json.loads(jp.read_text(encoding="utf-8", errors="ignore"))
+        except (OSError, ValueError):
+            continue
+        got = _find_json_http_port(d)
+        if got:
+            return got
+        if isinstance(d, dict):
+            for k in ("port", "Port", "web_port"):
+                v = str(d.get(k) or "").strip()
+                if v.isdigit() and 1 <= int(v) <= 65535:
+                    return v
+    return ""
+
+
+def _scan_log_port(path, max_bytes=96 * 1024 * 1024):
+    try:
+        size = path.stat().st_size
+        f = path.open("rb")
+    except OSError:
+        return ""
+    pos = size
+    carry = b""
+    step = 1024 * 1024
+    try:
+        while pos > 0 and size - pos < max_bytes:
+            start = max(0, pos - step, size - max_bytes)
+            f.seek(start)
+            buf = f.read(pos - start)
+            data = buf + carry
+            ms = list(_LOG_PORT_RE.finditer(data))
+            if ms:
+                return ms[-1].group(1).decode("ascii", "ignore")
+            carry = buf[:256]
+            pos = start
+    except OSError:
+        pass
+    finally:
+        f.close()
+    return ""
+
+
+def _log_port(app_dir):
+    ad = HOST_APPDATA / app_dir
+    for name in ("info.log", "app.log", "server.log"):
+        lp = ad / name
+        if not lp.is_file():
+            continue
+        now = time.time()
+        hit = _PORT_CACHE.get(str(lp))
+        if hit and now - hit[0] < 300:
+            return hit[1]
+        port = _scan_log_port(lp)
+        if port:
+            _PORT_CACHE[str(lp)] = (now, port)
+            return port
+    return ""
+
+
+def resolve_app_port(app_dir, item):
+    """解析应用实际访问端口：ui/config 字面量 > 应用运行时配置 > 运行日志 > wizard 实际值。"""
+    port = str(item.get("port") or "").strip()
+    if port.isdigit():
+        return port
+    for fn in (_runtime_config_port, _log_port, _wizard_port):
+        v = fn(app_dir)
+        if v and str(v).isdigit():
+            return str(v)
+    return ""
+
+
 def installed_apps(state):
-    """从 /host/appcenter/*/ui/config + manifest + docker.sock 枚举已安装应用。"""
+    """从 /host/appcenter/*/ui/config + manifest + 运行配置/日志 + docker.sock 枚举已安装应用。"""
     cs = containers() or []
     by_name = {(c.get("Names") or [""])[0].lstrip("/"): c for c in cs}
     compose_port_re = re.compile(r"^\s*-\s*[\"']?(?:\d+:)?(\d{2,5}):\d{2,5}")
@@ -189,7 +327,7 @@ def installed_apps(state):
         for entry_id, item in entries.items():
             if not isinstance(item, dict) or item.get("noDisplay"):
                 continue
-            port = str(item.get("port") or "")
+            port = resolve_app_port(d.name, item)
             if not port.isdigit():
                 # 从 compose ports 或 docker.sock 补齐模板端口变量
                 cfile = d / "docker" / "docker-compose.yaml"
@@ -235,6 +373,8 @@ def traefik_rawdata():
     return {
         "ok": True,
         "routers": sorted((data.get("routers") or {}).keys()),
+        "tcp_routers": sorted((data.get("tcpRouters") or {}).keys()),
+        "tcp_services": sorted((data.get("tcpServices") or {}).keys()),
         "services": sorted((data.get("services") or {}).keys()),
         "middlewares": sorted((data.get("middlewares") or {}).keys()),
         "tls_certs": len(data.get("tls", {}).get("certificates") or []),
@@ -266,25 +406,31 @@ def proxies_summary(state, fnos, raw):
             "id": "fnos", "source": "fnos", "name": "fnos-system", "enabled": True,
             "domains": gen.fnos_domains(state), "path_prefix": "",
             "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
-            "middlewares": ["secure-headers@file"], "priority": 1,
+            "middlewares": ["global-security@file"], "priority": 1,
             "active": any(r.startswith("fnos-system-https@") for r in raw.get("routers", [])),
         })
     if gen.as_bool(state.get("wizard_wildcard")):
+        bases = [b for b in [str(state.get("wizard_base_domain", "")).strip(".").lower()] + gen.base_like_aliases(state) if b]
         out.append({
             "id": "wildcard", "source": "wildcard", "name": "wildcard-catchall", "enabled": True,
-            "domains": ["*." + str(state.get("wizard_base_domain", ""))], "path_prefix": "",
+            "domains": ["*." + b for b in bases], "path_prefix": "",
             "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
-            "middlewares": ["secure-headers@file"], "priority": 1,
+            "middlewares": ["global-security@file"], "priority": 1,
             "active": any(r.startswith("wildcard-catchall@") for r in raw.get("routers", [])),
         })
     for r in state.get("routes", []):
-        active_name = r["name"] + ("@tcp" if r.get("source") == "tcp" else "@file")
+        is_tcp = r.get("source") == "tcp"
+        mids = ["global-security"] if not is_tcp and not r.get("no_default_headers") else []
+        mids += [m for m in (r.get("middlewares") or []) if m not in mids]
         out.append({
             "id": r.get("id", r["name"]), "source": r.get("source"), "name": r["name"],
-            "enabled": r.get("enabled") is not False, "domains": r.get("domains", []),
+            "enabled": r.get("enabled") is not False,
+            "domains": r.get("domains", []) if is_tcp else gen.expand_domains(r.get("domains", []), state),
             "subdomain": r.get("subdomain", ""), "path_prefix": r.get("path_prefix", ""),
-            "target": r.get("target", ""), "middlewares": r.get("middlewares", []),
-            "priority": r.get("priority", 10), "active": active_name in raw.get("routers", []),
+            "target": r.get("target", ""), "middlewares": mids,
+            "priority": r.get("priority", 10),
+            "active": (r["name"] + "@file" in raw.get("tcp_routers", []) or r["name"] + "@tcp" in raw.get("tcp_routers", []))
+                      if is_tcp else (r["name"] + "@file" in raw.get("routers", [])),
         })
     return out
 
@@ -319,6 +465,7 @@ def alerts(state, fnos, raw, disc):
 
 
 def regenerate(state):
+    gen.migrate_state(state)
     gen.validate_state(state)
     gen.save_state(DATA, state)
     env = os.environ.copy()
@@ -479,7 +626,7 @@ class Handler(BaseHTTPRequestHandler):
                 "state": state, "fnos": fnos, "traefik": raw, "docker": disc,
                 "certs": cert_info(), "alerts": alerts(state, fnos, raw, disc),
                 "proxies": proxies_summary(state, fnos, raw),
-                "available_middlewares": ["secure-headers", "basic-auth", "xff2realip", "my-waf"] + [p["name"] for p in state.get("middleware_profiles", [])],
+                "available_middlewares": ["global-security", "basic-auth"] + [p["name"] for p in state.get("middleware_profiles", [])],
                 "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
                            "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
                 "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + "/dashboard") if state.get("wizard_base_domain") else "",
@@ -545,7 +692,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("非法路由名")
                 item.setdefault("id", item["source"] + "-" + item["name"] if item.get("source") else "r-" + item["name"])
                 item.setdefault("enabled", True)
-                item.setdefault("middlewares", [])
+                norm_mids = []
+                for m in item.get("middlewares") or []:
+                    mn = str(m).replace("@file", "")
+                    if mn in ("secure-headers", "global-security", "xff2realip", "my-waf") or mn in norm_mids:
+                        continue
+                    norm_mids.append(mn)
+                item["middlewares"] = norm_mids
+                item["no_default_headers"] = bool(item.get("no_default_headers"))
                 state["routes"] = [r for r in state["routes"] if r.get("id") != item["id"] and r.get("name") != item["name"]]
                 state["routes"].append(item)
                 return self._send(200, regenerate(state))
