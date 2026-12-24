@@ -71,25 +71,44 @@ function pickedMids(scope, key) {
   return Array.from(document.querySelectorAll('[data-midgroup="' + scope + "|" + key + '"] .mid-chk:checked')).map(e => e.value);
 }
 function openFnSettings() {
-  if (!hasBridge()) return toast("当前不是飞牛桌面/App 运行环境，宿主桥不可用。请在飞牛桌面或 App 内打开，或前往「应用中心 → 应用设置」。", true);
-  sdk.openAppSetting().catch(e => toast("打开飞牛设置失败：" + e.message + "（请在应用中心手动打开）", true));
+  // 宿主桥可能未就绪；直接尝试调用，失败时给出可操作提示，绝不静默无反应
+  try {
+    const r = sdk.openAppSetting();
+    if (r && typeof r.catch === "function") r.catch(e => toast("打开飞牛应用设置失败：" + (e && e.message ? e.message : "宿主桥不可用") + "；请在飞牛「应用中心 → 应用设置」中打开。", true));
+  } catch (e) {
+    toast("宿主桥不可用：" + (e && e.message ? e.message : "未知错误") + "；请在飞牛「应用中心 → 应用设置」中打开。", true);
+  }
 }
 
-async function init() {
-  if (sdk.initPromise) { try { await sdk.initPromise; } catch (e) {} }
-  try {
-    const pc = await sdk.getPlatformConfig();
-    if (pc && pc.language) lang = pc.language.toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en-US";
-    if (pc && pc.theme) theme = pc.theme;
-  } catch (e) {}
+// 静态按钮先绑定，避免任何初始化等待期间出现“点击没反应”
+document.getElementById("btnRefresh").onclick = () => load();
+document.getElementById("btnSettings").onclick = openFnSettings;
+
+function init() {
+  // 关键：绝不 await sdk.initPromise —— 飞牛宿主桥握手可能一直不返回，
+  // 会让整个界面停在 index.html 的静态骨架（只剩刷新/应用设置按钮）。
+  if (sdk.initPromise && typeof sdk.initPromise.then === "function") {
+    sdk.initPromise.then(() => {
+      try {
+        const pc = sdk.getPlatformConfig();
+        if (pc && typeof pc.then === "function") return pc.then(applyPlatformConfig);
+        applyPlatformConfig(pc);
+      } catch (e) {}
+    }).catch(() => {});
+  }
+  load();
+}
+function applyPlatformConfig(pc) {
+  if (!pc) return;
+  if (pc.language) lang = pc.language.toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en-US";
+  if (pc.theme) theme = pc.theme;
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.lang = lang;
+  render();
   if (hasBridge()) {
     try { sdk.$on("os/theme", d => { theme = (d && d.theme) || theme; document.documentElement.setAttribute("data-theme", theme); }); } catch (e) {}
     try { sdk.$on("os/language", d => { if (d && d.language) { lang = d.language.toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en-US"; render(); } }); } catch (e) {}
   }
-  try { session = await api("/session"); } catch (e) { session = {isAdmin: false, readOnly: IS_DIR}; }
-  await load();
 }
 async function load() {
   try {
@@ -362,7 +381,6 @@ function bindPage() {
   document.querySelectorAll(".mid-chk").forEach(i => i.onchange = () => { i.parentElement.classList.toggle("on", i.checked); });
   document.querySelectorAll('input[name="dynfile"]').forEach(i => i.onchange = () => { dynName = i.value; loadDynamic(); });
   const save = document.getElementById("saveCfg"); if (save) save.onclick = saveConfig;
-  document.getElementById("btnSettings").onclick = openFnSettings;
   if (tab === "overview") bindOverview();
   if (tab === "certs") bindCerts();
   if (tab === "appcenter") bindAppCenter();
