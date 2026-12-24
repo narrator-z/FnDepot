@@ -27,6 +27,12 @@ DOCKER_SOCK = "/var/run/docker.sock"
 APP_CENTER_ROOT = Path("/host/appcenter")
 HOST_APPS = Path("/host/apps")
 HOST_APPDATA = Path("/host/appdata")
+APP_CENTER_ROOTS = [APP_CENTER_ROOT, Path("/host/local_appcenter")] + [
+    Path("/host/vol%d_appcenter" % n) for n in range(2, 10)
+]
+APPDATA_ROOTS = [HOST_APPDATA, Path("/host/local_appdata")] + [
+    Path("/host/vol%d_appdata" % n) for n in range(2, 10)
+]
 _PORT_CACHE = {}
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
@@ -118,7 +124,7 @@ def fnos_snapshot():
 
 
 def containers():
-    code, body = unix_get(DOCKER_SOCK, "/containers/json?all=0")
+    code, body = unix_get(DOCKER_SOCK, "/containers/json?all=1")
     if code != 200:
         return None
     return json.loads(body)
@@ -131,11 +137,44 @@ def route_by_meta(state, source, key, value):
     return None
 
 
-def recommended_target(c, port):
+def recommended_target(c, public=None, private=None):
+    """同网络容器名直连时用容器内部端口；非同网络用宿主机发布端口。"""
     nets = (c.get("NetworkSettings") or {}).get("Networks") or {}
-    if "trim-default" in nets:
-        return "http://" + (c.get("Names") or [""])[0].lstrip("/") + ":" + str(port)
-    return "http://host.docker.internal:" + str(port)
+    cname = (c.get("Names") or [""])[0].lstrip("/")
+    if "trim-default" in nets and private:
+        return "http://" + cname + ":" + str(private)
+    port = public or private
+    return ("http://host.docker.internal:" + str(port)) if port else ""
+
+
+def _label_routes(labels, cname):
+    """解析容器上的 traefik.http.routers.* 标签，供 Docker 页面展示 label 已启用路由。"""
+    routers = {}
+    for k, v in labels.items():
+        prefix = "traefik.http.routers."
+        if not k.startswith(prefix):
+            continue
+        rest = k[len(prefix):]
+        parts = rest.split(".")
+        if len(parts) < 2:
+            continue
+        rname, field = parts[0], ".".join(parts[1:])
+        routers.setdefault(rname, {})[field] = v
+    out = []
+    for rname, spec in sorted(routers.items()):
+        rule = spec.get("rule", "")
+        if not rule:
+            continue
+        out.append({
+            "name": rname,
+            "rule": rule,
+            "entrypoints": spec.get("entrypoints", ""),
+            "middlewares": spec.get("middlewares", ""),
+            "priority": spec.get("priority", ""),
+            "service": spec.get("service", ""),
+            "is_self": rname == cname,
+        })
+    return out
 
 
 def docker_discovery(state):
@@ -146,21 +185,30 @@ def docker_discovery(state):
     for c in cs:
         labels = c.get("Labels") or {}
         cname = (c.get("Names") or [""])[0].lstrip("/")
-        nets = list((c.get("NetworkSettings") or {}).get("Networks") or {})
+        nets = list((c.get("NetworkSettings") or {}).get("Networks") or [])
         ports = []
         for p in c.get("Ports") or []:
             if p.get("Type") == "tcp":
                 ports.append({"private": p.get("PrivatePort"), "public": p.get("PublicPort"), "ip": p.get("IP")})
-        default_port = next((p["public"] or p["private"] for p in ports if p.get("public")), None)
+        # 优先选有宿主发布的端口（与旧行为一致），并同时给出内部端口
+        default = next((p for p in ports if p.get("public")), None) or (ports[0] if ports else None)
+        default_public = default.get("public") if default else None
+        default_private = default.get("private") if default else None
         route = route_by_meta(state, "docker", "container", cname)
+        label_routes = _label_routes(labels, cname)
         out.append({
             "name": cname, "image": c.get("Image", ""), "state": c.get("State", ""),
+            "status": c.get("Status", ""),
             "networks": nets, "ports": ports,
             "traefik_enable": labels.get("traefik.enable", ""),
-            "traefik_rule": labels.get("traefik.http.routers.%s.rule" % cname, ""),
-            "recommended_target": recommended_target(c, default_port) if default_port else "",
+            "label_routes": label_routes,
+            "label_routed": bool(label_routes) and str(labels.get("traefik.enable", "true")).lower() != "false",
+            "traefik_rule": label_routes[0]["rule"] if label_routes else "",
+            "recommended_target": recommended_target(c, default_public, default_private),
             "proxy_route": route,
         })
+    # label 已启用的容器排在前面，方便发现
+    out.sort(key=lambda c: (0 if c.get("label_routed") else 1, c["name"].lower()))
     return {"ok": True, "containers": out}
 
 
@@ -211,35 +259,38 @@ def _find_json_http_port(obj):
 
 
 def _runtime_config_port(app_dir):
-    """从应用自身配置文件读取实际监听端口（Syncthing config.xml / OpenList config.json）。"""
-    ad = HOST_APPDATA / app_dir
-    for xp in (ad / "config.xml", ad / "data" / "config.xml"):
-        try:
-            if not xp.is_file():
-                continue
-            txt = xp.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
+    """从应用自身配置文件读取实际监听端口（Syncthing config.xml / OpenList config.json 等）。"""
+    for root in APPDATA_ROOTS:
+        ad = root / app_dir
+        if not ad.is_dir():
             continue
-        m = re.search(r"<gui\b[^>]*>(.*?)</gui>", txt, re.S)
-        seg = m.group(1) if m else txt
-        am = re.search(r"<address>[^<]*:(\d{2,5})</address>", seg)
-        if am:
-            return am.group(1)
-    for jp in (ad / "data" / "config.json", ad / "config.json"):
-        try:
-            if not jp.is_file():
+        for xp in (ad / "config.xml", ad / "data" / "config.xml"):
+            try:
+                if not xp.is_file():
+                    continue
+                txt = xp.read_text(encoding="utf-8", errors="ignore")
+            except OSError:
                 continue
-            d = json.loads(jp.read_text(encoding="utf-8", errors="ignore"))
-        except (OSError, ValueError):
-            continue
-        got = _find_json_http_port(d)
-        if got:
-            return got
-        if isinstance(d, dict):
-            for k in ("port", "Port", "web_port"):
-                v = str(d.get(k) or "").strip()
-                if v.isdigit() and 1 <= int(v) <= 65535:
-                    return v
+            m = re.search(r"<gui\b[^>]*>(.*?)</gui>", txt, re.S)
+            seg = m.group(1) if m else txt
+            am = re.search(r"<address>[^<]*:(\d{2,5})</address>", seg)
+            if am:
+                return am.group(1)
+        for jp in (ad / "data" / "config.json", ad / "config.json"):
+            try:
+                if not jp.is_file():
+                    continue
+                d = json.loads(jp.read_text(encoding="utf-8", errors="ignore"))
+            except (OSError, ValueError):
+                continue
+            got = _find_json_http_port(d)
+            if got:
+                return got
+            if isinstance(d, dict):
+                for k in ("port", "Port", "web_port"):
+                    v = str(d.get(k) or "").strip()
+                    if v.isdigit() and 1 <= int(v) <= 65535:
+                        return v
     return ""
 
 
@@ -271,19 +322,20 @@ def _scan_log_port(path, max_bytes=96 * 1024 * 1024):
 
 
 def _log_port(app_dir):
-    ad = HOST_APPDATA / app_dir
-    for name in ("info.log", "app.log", "server.log"):
-        lp = ad / name
-        if not lp.is_file():
-            continue
-        now = time.time()
-        hit = _PORT_CACHE.get(str(lp))
-        if hit and now - hit[0] < 300:
-            return hit[1]
-        port = _scan_log_port(lp)
-        if port:
-            _PORT_CACHE[str(lp)] = (now, port)
-            return port
+    for root in APPDATA_ROOTS:
+        ad = root / app_dir
+        for name in ("info.log", "app.log", "server.log"):
+            lp = ad / name
+            if not lp.is_file():
+                continue
+            now = time.time()
+            hit = _PORT_CACHE.get(str(lp))
+            if hit and now - hit[0] < 300:
+                return hit[1]
+            port = _scan_log_port(lp)
+            if port:
+                _PORT_CACHE[str(lp)] = (now, port)
+                return port
     return ""
 
 
@@ -300,24 +352,37 @@ def resolve_app_port(app_dir, item):
 
 
 def installed_apps(state):
-    """从 /host/appcenter/*/ui/config + manifest + 运行配置/日志 + docker.sock 枚举已安装应用。"""
+    """扫描所有已挂载卷的 @appcenter/*/ui/config + manifest + 运行配置/日志 + docker.sock。"""
     cs = containers() or []
     by_name = {(c.get("Names") or [""])[0].lstrip("/"): c for c in cs}
     compose_port_re = re.compile(r"^\s*-\s*[\"']?(?:\d+:)?(\d{2,5}):\d{2,5}")
     apps = []
-    if not APP_CENTER_ROOT.is_dir():
-        return {"ok": False, "error": "未挂载 /host/appcenter", "apps": []}
-    for d in sorted(APP_CENTER_ROOT.iterdir()):
+    seen = set()
+    roots = [r for r in APP_CENTER_ROOTS if r.is_dir()]
+    if not roots:
+        return {"ok": False, "error": "未挂载 @appcenter", "apps": []}
+    for root in roots:
+      for d in sorted(root.iterdir()):
         if not d.is_dir() or d.name == "traefik":
             continue
         cfg = load_json(d / "ui" / "config", {}) or {}
         entries = cfg.get(".url") or {}
         if not entries:
             continue
+        app_dir = d.name
+        try:
+            var_link = Path("/host/apps") / d.name / "var"
+            if var_link.is_symlink():
+                app_dir = var_link.resolve().name or d.name
+        except OSError:
+            pass
         manifest = {}
         mtext = ""
+        mfile = Path("/host/apps") / d.name / "manifest"
+        if not mfile.is_file():
+            mfile = d / "manifest"
         try:
-            mtext = (d / "manifest").read_text(encoding="utf-8", errors="ignore")
+            mtext = mfile.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             pass
         for line in mtext.splitlines():
@@ -325,9 +390,10 @@ def installed_apps(state):
                 k, _, v = line.partition("=")
                 manifest[k.strip()] = v.strip().strip('"')
         for entry_id, item in entries.items():
-            if not isinstance(item, dict) or item.get("noDisplay"):
+            if not isinstance(item, dict) or item.get("noDisplay") or entry_id in seen:
                 continue
-            port = resolve_app_port(d.name, item)
+            seen.add(entry_id)
+            port = resolve_app_port(app_dir, item)
             if not port.isdigit():
                 # 从 compose ports 或 docker.sock 补齐模板端口变量
                 cfile = d / "docker" / "docker-compose.yaml"
@@ -355,7 +421,8 @@ def installed_apps(state):
             route = route_by_meta(state, "appcenter", "app_id", entry_id)
             apps.append({
                 "app_id": entry_id, "app_dir": d.name,
-                "title": item.get("title") or manifest.get("display_name") or d.name,
+                "title": next((x for x in (item.get("title"), manifest.get("display_name"))
+                               if x and not str(x).startswith("${")), d.name),
                 "desc": item.get("desc", ""), "protocol": item.get("protocol", "http"),
                 "port": port, "url": item.get("url", "/"), "gatewayPrefix": item.get("gatewayPrefix", ""),
                 "allUsers": item.get("allUsers", False),
@@ -626,10 +693,10 @@ class Handler(BaseHTTPRequestHandler):
                 "state": state, "fnos": fnos, "traefik": raw, "docker": disc,
                 "certs": cert_info(), "alerts": alerts(state, fnos, raw, disc),
                 "proxies": proxies_summary(state, fnos, raw),
-                "available_middlewares": ["global-security", "basic-auth"] + [p["name"] for p in state.get("middleware_profiles", [])],
+                "available_middlewares": ["global-security", "basic-auth", "strip-xff"] + [p["name"] for p in state.get("middleware_profiles", [])],
                 "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
                            "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
-                "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + "/dashboard") if state.get("wizard_base_domain") else "",
+                "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + ":" + str(state.get("https_port") or "443") + "/dashboard") if state.get("wizard_base_domain") else "",
             })
         if rest == "/api/config":
             ok, msg = self._require_admin(ctx, read_only)
@@ -758,7 +825,9 @@ class Handler(BaseHTTPRequestHandler):
                 user, pw = str(body.get("user", "")), str(body.get("pass", ""))
                 if not NAME_RE.fullmatch(user) or not (6 <= len(pw) <= 128):
                     raise ValueError("账号或密码不合法（密码至少 6 位）")
-                h = subprocess.check_output(["openssl", "passwd", "-apr1", pw], stderr=subprocess.DEVNULL).decode().strip()
+                h = gen.hash_password(pw)
+                if not h:
+                    raise ValueError("密码哈希生成失败")
                 users = [u for u in state.get("basic_auth_users", []) if u.get("user") != user]
                 users.append({"user": user, "hash": h})
                 state["basic_auth_users"] = users

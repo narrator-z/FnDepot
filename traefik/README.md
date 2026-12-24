@@ -7,9 +7,9 @@
 ## v2.1 核心特性
 
 - **统一路由账本**：App Center 映射、Docker 自动发现、自定义外部 URL、TCP 透传统一落在 `state.json` 的 `routes`，总览页汇总全部代理与生效状态。
-- **App Center 应用列表**：只读扫描 `/vol1/@appcenter/*/ui/config`、`/host/apps`、应用运行配置/日志与容器信息，自动解析应用实际访问端口（如 Gitea/Lucky/OpenList/Vaultwarden/Syncthing/1Panel/Emby），列出已安装应用（标题、入口、端口、路径、网关前缀、可见性），一键开关 Traefik 子域名代理并复制建议自定义 URL。
-- **Docker 交互**：逐容器开关反代、选择端口、设置子域名与中间件，统一走 `trim-default` 网络（同网络容器名直连，其余 `host.docker.internal`）。
-- **自定义外部反代**：任意 http/https 外部 URL + 子域名，支持自签后端 `insecure-skip`。
+- **App Center 应用列表**：只读扫描所有已挂载卷的 `@appcenter/*/ui/config`、`/var/apps`、应用运行配置/日志与容器信息，自动解析应用实际访问端口（如 Gitea/Lucky/OpenList/Vaultwarden/Syncthing/1Panel/Emby/MoviePilot 等），支持按名称/端口筛选，一键开关 Traefik 子域名代理并复制建议自定义 URL。
+- **Docker 交互**：自动发现全部容器（含通过 `traefik.enable` 标签启用的容器并展示其标签规则），逐容器开关反代、选择端口、设置子域名与中间件，统一走 `trim-default` 网络（同网络容器名直连，其余 `host.docker.internal`）。
+- **自定义外部反代**：任意 http/https 外部 URL + 子域名，支持编辑/删除、自签后端 `insecure-skip` 与 `strip-xff`（后端误判私网 `X-Forwarded-For` 报 `invalid_remote_addr` 时勾选）。
 - **逐路由中间件**：全局中间件链（响应头 + CORS + xff-fix + Coraza WAF）默认应用到所有路由，可逐路由取消全局组或追加 BasicAuth / 命名预设（headers / stripPrefix / fixHost / redirectRegex）。
 - **单域名 + 泛域名 + 别名域名**：基础域名 + 飞牛主页 + 可选泛域名兜底；别名域名作为等价域名，路由/飞牛主页/泛域名/TCP `HostSNI` 自动同时生效。
 - **宿主桥保护**：独立浏览器打开时「飞牛应用设置」不再抛错，给出可读提示。
@@ -41,6 +41,7 @@
 | HTTP / HTTPS 入口端口 | 80 / 443 | 飞牛主入口通常 5666/5667（或 16666/56667），80/443 一般空闲；冲突会在 SPA 预检提示 |
 | 基础域名（必填） | - | 如 `nas.example.com`，用于飞牛主页、Dashboard 与路由 Host 匹配 |
 | 别名域名 | 空 | 逗号分隔；与基础域名同级的别名作为替代域名，自动展开到所有路由/飞牛主页/泛域名/TCP SNI |
+| TLS 最低版本 | VersionTLS11 | 可选 TLS 1.0 / 1.1 / 1.2 / 1.3 |
 | 飞牛系统 HTTP / HTTPS 主入口端口 | 5666 / 5667 | 安装时优先从系统配置读取实际值，用于反代飞牛主页 |
 | TLS 模式 | 飞牛证书中心直挂 | fnos / custom / acme / selfsigned 四种 |
 | 飞牛证书挂载根目录 | `/usr/trim/var/trim_connect/ssls` | 只读挂载到容器 `/cert`；使用用户副本目录时改为实际路径并重启容器 |

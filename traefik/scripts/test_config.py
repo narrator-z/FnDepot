@@ -47,3 +47,19 @@ tb = yaml.safe_load(chr(10).join(g.gen_tcp(base)))
 assert "HostSNI(`fn.alt.net`)" in tb["tcp"]["routers"]["x"]["rule"], tb
 assert tb["tcp"]["routers"]["x"]["priority"] == 100
 print("CONFIG_YAML_OK")
+# 5) TLS 最低版本默认 TLS1.1，且可选 1.0/1.1/1.2/1.3
+assert g.wizard_defaults()["tls_min_version"] == "VersionTLS11"
+for v in ("VersionTLS10", "VersionTLS11", "VersionTLS12", "VersionTLS13"):
+    assert "minVersion: " + v in chr(10).join(g.gen_middlewares(dict(base, tls_min_version=v)))
+# 6) BasicAuth 密码哈希（容器无 openssl 时也能生成 bcrypt/apr1）
+h = g.hash_password("testpass123")
+assert h.startswith("$2") or h.startswith("$apr1$"), h
+# 7) strip-xff 中间件（后端 invalid_remote_addr 时清除 X-Forwarded-For）
+strip = dict(route, id="cu-strip", name="stripweb", domains=["web.example.com"], middlewares=["strip-xff"])
+mws2 = yaml.safe_load(chr(10).join(g.gen_middlewares(dict(base, routes=[strip]))))["http"]["middlewares"]
+assert mws2["strip-xff"]["headers"]["customRequestHeaders"]["X-Forwarded-For"] == ""
+# 8) Dashboard 启用时生成有效 dash-auth 哈希（不依赖 openssl）
+dash = dict(base, wizard_dashboard_enable="true", wizard_dashboard_user="admin", wizard_dashboard_pass="testpass123")
+dash_mw = yaml.safe_load(chr(10).join(g.gen_middlewares(dash)))["http"]["middlewares"]
+assert "REPLACE_WITH_YOUR" not in dash_mw["dash-auth"]["basicAuth"]["users"][0]
+assert dash_mw["dash-auth"]["basicAuth"]["users"][0].startswith("admin:")

@@ -95,14 +95,14 @@ globalThis.confirm=()=>true;
 const posts=[];
 const data={
   "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
-  "/api/overview":{state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[],middleware_profiles:[]},
+  "/api/overview":{state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.230126.best"],path_prefix:"/p",target:"http://192.168.31.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
     fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
     certs:[],alerts:[],proxies:[],domain:{base:"230126.best",fnos_host:"fn.230126.best",aliases:["260123.xyz"],wildcard:false},
-    available_middlewares:["global-security","basic-auth"]},
+    available_middlewares:["global-security","basic-auth","strip-xff"]},
   "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
-  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null}]},
+  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,label_routes:[{name:"ntfy",rule:"Host(`ntfy.230126.best`)"}]}]},
   "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
   "/api/dynamic?file=external-service.yml":{name:"external-service.yml",content:"http:\n  routers: {}",generated:false},
   "/api/logs?lines=300":{lines:["level=info msg=ready"]},
@@ -151,5 +151,13 @@ if(mids[0].indexOf("basic-auth")<0 || mids[1].length!==0 || mids[2].length!==0){
 if(posts.slice(0,3).some(p=>p.body.route.no_default_headers!==false)){ errs++; console.error("DEFAULT GLOBAL MIDDLEWARE FLAG FAIL"); }
 if(posts.slice(0,3).some(p=>["secure-headers","global-security","xff2realip","my-waf"].some(x=>(p.body.route.middlewares||[]).indexOf(x)>=0))){ errs++; console.error("LEGACY MIDDLEWARE LEAK"); }
 if(posts[3].path!=="/api/dynamic" || posts[3].body.file!=="external-service.yml"){ errs++; console.error("DYNAMIC POST FAIL"); }
+// 新增交互断言：TLS 下拉、Docker 标签路由、首页复制、自定义编辑/删除、筛选框
+show("pageEntry"); if(!document.getElementById("content").innerHTML.includes('<select id="tls_min_version"')) { errs++; console.error("TLS SELECT FAIL"); }
+show("pageDocker"); if(!document.getElementById("content").innerHTML.includes("标签已启用")) { errs++; console.error("DOCKER LABEL BADGE FAIL"); }
+show("pageOverview"); globalThis.__bind.bindPage();
+if(!byClass.copy || !byClass.copy.length) { errs++; console.error("COPY BUTTON FAIL"); }
+show("pageCustom"); globalThis.__bind.bindCustom();
+if(!byClass.cuEdit || !byClass.delProxy) { errs++; console.error("CUSTOM EDIT/DEL BUTTON FAIL"); }
+if(byClass.cuEdit[0]) { byClass.cuEdit[0].onclick(); if(!document.getElementById("btnCancelCustom")) { errs++; console.error("CUSTOM EDIT FORM FAIL"); } }
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);

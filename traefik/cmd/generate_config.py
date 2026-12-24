@@ -44,6 +44,23 @@ def as_bool(v, default=False):
     return str(v).strip().lower() in ("true", "1", "yes", "on")
 
 
+def hash_password(pw):
+    """生成 Traefik BasicAuth 可用的密码哈希（容器无 openssl 时用 Python crypt 的 bcrypt）。"""
+    pw = str(pw)
+    try:
+        import crypt
+        salt = crypt.mksalt(crypt.METHOD_BLOWFISH)
+        h = crypt.crypt(pw, salt)
+        if h and h.startswith("$2"):
+            return h
+    except Exception:
+        pass
+    try:
+        return subprocess.check_output(["openssl", "passwd", "-apr1", pw], stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        return ""
+
+
 def check_port(v, field):
     s = str(v or "").strip()
     if not re.fullmatch(r"\d{2,5}", s) or not (1 <= int(s) <= 65535):
@@ -98,7 +115,7 @@ def wizard_defaults():
         "fnos_http_port": os.environ.get("fnos_http_port", "16666"),
         "fnos_https_port": os.environ.get("fnos_https_port", "56667"),
         "trusted_ips": list(DEFAULT_TRUSTED),
-        "tls_min_version": "VersionTLS13",
+        "tls_min_version": "VersionTLS11",
         "tls_curves": list(DEFAULT_CURVES),
         "cors_enabled": False,
         "cors_origins": ["*"],
@@ -229,7 +246,7 @@ def validate_state(s):
     for row in s["trusted_ips"]:
         if not re.fullmatch(r"[0-9a-fA-F.:/]+", str(row)):
             die("非法 trustedIPs 项 %r" % row)
-    if s["tls_min_version"] not in ("VersionTLS12", "VersionTLS13"):
+    if s["tls_min_version"] not in ("VersionTLS10", "VersionTLS11", "VersionTLS12", "VersionTLS13"):
         die("非法 tls_min_version")
     for c in s["tls_curves"]:
         if not re.fullmatch(r"[A-Za-z0-9]+", str(c)):
@@ -281,7 +298,7 @@ def validate_state(s):
             mn = str(m).replace("@file", "")
             if not NAME_RE.fullmatch(mn):
                 die("非法中间件引用 %r" % m)
-            if mn not in profile_names and mn not in ("secure-headers", "global-security", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf"):
+            if mn not in profile_names and mn not in ("secure-headers", "global-security", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf", "strip-xff"):
                 die("路由 %s 引用了不存在的中间件 %s" % (name, mn))
 
 
@@ -526,14 +543,13 @@ def gen_middlewares(s):
     if as_bool(s.get("waf_enabled")) or "my-waf" in referenced:
         lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
+    if any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
+        lines += ["    strip-xff:", "      headers:", "        customRequestHeaders:", '          X-Forwarded-For: ""']
     users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]
     lines += ["    basic-auth:", "      basicAuth:", "        users:"]
     lines += ["          - " + q(str(u["user"]) + ":" + str(u["hash"])) for u in users]
     if as_bool(s["wizard_dashboard_enable"]) and s["wizard_dashboard_pass"]:
-        try:
-            h = subprocess.check_output(["openssl", "passwd", "-apr1", str(s["wizard_dashboard_pass"])], stderr=subprocess.DEVNULL).decode().strip()
-        except Exception:
-            h = ""
+        h = hash_password(s["wizard_dashboard_pass"])
         lines += ["    dash-auth:", "      basicAuth:", "        users:",
                   "          - " + q(str(s["wizard_dashboard_user"] or "admin") + ":" + (h or "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"))]
     # 命名中间件预设
