@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "135.96KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.1.1/traefik_all.fpk",
+    "size": "137.83KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.0/traefik_all.fpk",
     "changelog": "修复 App Center 页面崩溃；所有页面中间件改为可勾选标签并修复插件中间件热加载；新增动态配置文件查看/编辑/备份页；重排卡片式界面与交互"
   },
   "moviepilot": {
