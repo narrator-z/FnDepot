@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "81.60KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-1.1.1/traefik_all.fpk",
+    "size": "118.95KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.0.0/traefik_all.fpk",
     "changelog": "新增统一网关管理 SPA 与只读服务目录；接入飞牛主入口端口/证书中心/网关 Header；统一配置生成器与参考 compose 导入；修复 ping 健康检查、status 返回码、trim-default 网络与 Dashboard 鉴权"
   },
   "moviepilot": {
