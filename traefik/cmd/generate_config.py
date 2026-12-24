@@ -427,7 +427,8 @@ def gen_middlewares(s):
     else:
         lines += header_lines("      ")
     if as_bool(s["cors_enabled"]):
-        target = lines.index("    http-header:") + 1 if len(chain) > 1 else 2
+        # CORS 头必须写在 headers: 节点内部（插在 headers: 下一行，8 空格缩进）
+        target = lines.index("      headers:") + 1
         lines[target:target] = [
             "        accessControlAllowMethods:", "          - GET", "          - OPTIONS",
             "          - PUT", "          - POST", "          - DELETE", "          - PATCH",

@@ -5,6 +5,11 @@ import os from "os";
 import { pathToFileURL } from "url";
 
 const uiDir = path.resolve(process.argv[2] || "app/ui");
+const indexHtml = fs.readFileSync(path.join(uiDir, "index.html"), "utf8");
+if (!indexHtml.includes('src="/app/traefik/app.js"') || !indexHtml.includes('href="/app/traefik/styles.css"')) {
+  console.error("INDEX ASSET PATH FAIL: 必须使用绝对路径 /app/traefik/（网关 URL 无尾斜杠）");
+  process.exit(1);
+}
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "traefik-ui-test-"));
 fs.writeFileSync(path.join(tmp, "sdk.mjs"), 'export class TrimApp { constructor(){ this.isWeb=true; this.isStandaloneWeb=false; this.initPromise=Promise.resolve(); } async getPlatformConfig(){ return {language:"zh-CN",theme:"light"}; } $on(){} openAppSetting(){return Promise.resolve();} openURL(){return Promise.resolve();} }');
 let src = fs.readFileSync(path.join(uiDir, "app.js"), "utf8")

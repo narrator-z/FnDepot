@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik",
     "platform": "all",
-    "version": "2.2.1",
+    "version": "2.2.2",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -12,7 +12,7 @@
     "isdocker": "true",
     "size": "138.25KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.1/traefik_all.fpk",
-    "changelog": "修复飞牛宿主桥握手卡住导致界面只剩静态按钮无响应的问题；其余同 2.2.0"
+    "changelog": "修复界面卡在「正在加载」（资源改绝对路径，适配网关无尾斜杠 URL）；修复 CORS 头 YAML 缩进错误导致 Traefik 文件配置加载失败、飞牛主页反代 404；其余同 2.2.1"
   },
   "moviepilot": {
     "display_name": "MoviePilot",
