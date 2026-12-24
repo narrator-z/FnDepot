@@ -1,5 +1,5 @@
 # Traefik 反代应用 —— 飞牛(FnOS) 通用版
-# 数据面 traefik + 统一网关控制面 traefik-ui。
+# 数据面 traefik + 统一网关控制面 traefik-ui，统一使用 trim-default 网络。
 # compose 只用「整块变量」作为挂载源，禁止 ${VAR}/子路径 写法（FnOS 10266）。
 services:
   traefik:
@@ -14,7 +14,6 @@ services:
     security_opt:
       - no-new-privileges:true
     networks:
-      - traefik
       - trim-default
     ports:
       - "${http_port:-80}:80"
@@ -42,7 +41,7 @@ services:
       - TRIM_DATA_SHARE_PATHS=/data
       - TZ=${wizard_tz:-Asia/Shanghai}
     networks:
-      - traefik
+      - trim-default
     volumes:
       - "${TRIM_APPDEST}:/target"
       # fnOS 安装时把 app.tgz 内容直接展开到 ${TRIM_APPDEST}，故路径无 app/ 前缀
@@ -50,6 +49,7 @@ services:
       - "${TRIM_APPDEST}/ui:/app/ui:ro"
       - "${TRIM_APPDEST}/server:/app/cmd:ro"
       - "${TRIM_DATA_SHARE_PATHS}:/data"
+      - "/vol1/@appcenter:/host/appcenter:ro"
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
       - "/usr/trim/etc/network_gateway_setting.conf:/host/fnos-setting.json:ro"
       - "/usr/trim/etc/network_cert_all.conf:/host/fnos-certs.json:ro"
@@ -58,7 +58,5 @@ services:
       - "/etc/localtime:/etc/localtime:ro"
 
 networks:
-  traefik:
-    driver: bridge
   trim-default:
     external: true

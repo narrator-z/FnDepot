@@ -4,11 +4,12 @@ import { t } from "./i18n.js";
 const sdk = new TrimApp();
 const BASE = location.pathname.indexOf("/app/traefik/dir") === 0 ? "/app/traefik/dir" : "/app/traefik";
 const IS_DIR = BASE.endsWith("/dir");
-let lang = "zh-CN", theme = "light", session = {}, ov = {}, cfg = {}, tab = IS_DIR ? "directory" : "overview";
+let lang = "zh-CN", theme = "light", session = {}, ov = {}, cfg = {}, apps = [], dock = [], tab = IS_DIR ? "directory" : "overview";
 
 const TABS = [
   ["overview", "navOverview"], ["entry", "navEntry"], ["certs", "navCerts"],
-  ["routes", "navRoutes"], ["security", "navSecurity"], ["logs", "navLogs"], ["settings", "navSettings"]
+  ["appcenter", "navAppCenter"], ["docker", "navDocker"], ["custom", "navCustom"],
+  ["middlewares", "navMiddlewares"], ["logs", "navLogs"], ["settings", "navSettings"]
 ];
 const DIR_TABS = [["directory", "navOverview"]];
 
@@ -16,13 +17,14 @@ function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 function tr(k) { return t(k, lang); }
+function hasBridge() { return sdk.isWeb === true && sdk.isStandaloneWeb === false; }
 function toast(msg, isErr) {
   const box = document.getElementById("toast");
   const el = document.createElement("div");
   el.textContent = msg;
   if (isErr) el.className = "err";
   box.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => el.remove(), 4500);
 }
 async function api(path, method, body) {
   const r = await fetch(BASE + "/api" + path, {
@@ -37,17 +39,33 @@ async function api(path, method, body) {
 }
 function val(id) { const e = document.getElementById(id); return e ? e.value.trim() : ""; }
 function chk(id) { const e = document.getElementById(id); return e ? e.checked : false; }
+function sel(id) { const e = document.getElementById(id); return e ? Array.from(e.selectedOptions).map(o => o.value) : []; }
 function splitLines(s) { return String(s || "").split(/[\n,，]+/).map(x => x.trim()).filter(Boolean); }
+function subHost(sub, base) {
+  const s = String(sub || "").trim();
+  if (!s) return base;
+  return s.indexOf(".") > 0 ? s : s + "." + base;
+}
 function copyText(s) {
   if (navigator.clipboard) navigator.clipboard.writeText(s).then(() => toast("已复制")).catch(() => toast(s));
   else toast(s);
 }
-function saveBtn(on, txt) {
-  if (on) { const b = document.getElementById("saveCfg"); if (b) { b.disabled = true; b.textContent = "保存中..."; } }
-  else { render(); if (txt) toast(txt); }
+function middlewareOptions(selected) {
+  const names = ["secure-headers", "basic-auth", "xff2realip", "my-waf"];
+  (cfg.middleware_profiles || []).forEach(p => names.push(p.name));
+  const cur = (selected || []).map(x => x.replace("@file", ""));
+  return names.map(n => '<option value="' + esc(n) + '" ' + (cur.indexOf(n) >= 0 ? "selected" : "") + '>' + esc(n) + '</option>').join("");
+}
+function openFnSettings() {
+  if (!hasBridge()) {
+    toast("当前不是飞牛桌面/App 运行环境，宿主桥不可用。请在飞牛桌面或 App 内打开，或前往「应用中心 → 应用设置」。", true);
+    return;
+  }
+  sdk.openAppSetting().catch(e => toast("打开飞牛设置失败：" + e.message + "（请在应用中心手动打开）", true));
 }
 
 async function init() {
+  if (sdk.initPromise) { try { await sdk.initPromise; } catch (e) {} }
   try {
     const pc = await sdk.getPlatformConfig();
     if (pc && pc.language) lang = pc.language.toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en-US";
@@ -55,23 +73,25 @@ async function init() {
   } catch (e) {}
   document.documentElement.setAttribute("data-theme", theme);
   document.documentElement.lang = lang;
-  if (sdk.isWeb === true && sdk.isStandaloneWeb === false) {
+  if (hasBridge()) {
     try { sdk.$on("os/theme", d => { theme = (d && d.theme) || theme; document.documentElement.setAttribute("data-theme", theme); }); } catch (e) {}
     try { sdk.$on("os/language", d => { if (d && d.language) { lang = d.language.toLowerCase().indexOf("zh") === 0 ? "zh-CN" : "en-US"; render(); } }); } catch (e) {}
   }
   try { session = await api("/session"); } catch (e) { session = {isAdmin: false, readOnly: IS_DIR}; }
-  document.getElementById("btnSettings").onclick = () => sdk.openAppSetting().catch(e => toast(String(e), true));
-  document.getElementById("btnRefresh").onclick = () => load();
   await load();
 }
 async function load() {
   try {
     ov = await api("/overview");
     cfg = ov.state || {};
+    const a = await api("/apps/installed").catch(() => ({apps: []}));
+    apps = a.apps || [];
+    const d = await api("/discovery/docker").catch(() => ({containers: []}));
+    dock = d.containers || [];
   } catch (e) {
     toast("加载失败: " + e.message, true);
-    ov = {state: {}, fnos: {}, traefik: {}, docker: {containers: []}, certs: [], alerts: []};
-    cfg = {};
+    ov = {state: {}, fnos: {}, traefik: {}, docker: {containers: []}, certs: [], alerts: [], proxies: [], domain: {}};
+    cfg = {}; apps = []; dock = [];
   }
   render();
 }
@@ -85,98 +105,116 @@ function renderNav() {
   const badge = document.getElementById("badge");
   badge.textContent = session.isAdmin ? tr("admin") : tr("readonly");
   badge.className = "badge " + (session.isAdmin ? "ok" : "");
-  document.getElementById("pageTitle").textContent = esc((list.find(x => x[0] === tab) || [null, "navOverview"])[1] ? tr((list.find(x => x[0] === tab) || [null, "navOverview"])[1]) : "");
+  const cur = list.find(x => x[0] === tab) || list[0];
+  document.getElementById("pageTitle").textContent = tr(cur[1]);
+  const bs = document.getElementById("btnSettings");
+  if (!hasBridge()) { bs.disabled = true; bs.title = "仅在飞牛桌面/App 内可用"; }
+  else { bs.disabled = false; bs.title = ""; }
 }
 function render() {
   renderNav();
-  const c = document.getElementById("content");
   const pages = {
     overview: pageOverview, directory: pageDirectory, entry: pageEntry, certs: pageCerts,
-    routes: pageRoutes, security: pageSecurity, logs: pageLogs, settings: pageSettings
+    appcenter: pageAppCenter, docker: pageDocker, custom: pageCustom,
+    middlewares: pageMiddlewares, logs: pageLogs, settings: pageSettings
   };
-  c.innerHTML = (pages[tab] || pageOverview)();
+  document.getElementById("content").innerHTML = (pages[tab] || pageOverview)();
   bindPage();
 }
 function stat(label, value) {
   return '<div class="stat"><label>' + esc(label) + '</label><strong>' + esc(value == null ? "-" : value) + '</strong></div>';
 }
+function fld(id, label, value, help, type) {
+  return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input id="' + id + '" type="' + (type || "text") + '" value="' + esc(value == null ? "" : value) + '">' +
+    (help ? '<span class="muted">' + esc(help) + '</span>' : '') + '</div>';
+}
+function sourceTag(s) {
+  const map = {fnos:"飞牛主页", wildcard:"泛域名", appcenter:"App Center", docker:"Docker", custom:"自定义", tcp:"TCP 透传"};
+  return '<span class="badge">' + esc(map[s] || s) + '</span>';
+}
 function pageOverview() {
-  const fnos = ov.fnos || {}, trk = ov.traefik || {}, dc = ov.docker || {};
+  const fnos = ov.fnos || {}, trk = ov.traefik || {}, dom = ov.domain || {};
+  const proxies = ov.proxies || [];
   const alerts = (ov.alerts || []).map(a => '<div class="alert ' + esc(a.level) + '">' + esc(a.text) + '</div>').join("");
   const entries = [];
-  if (cfg.wizard_domain) {
-    entries.push(["飞牛主页", "https://" + cfg.wizard_domain]);
-    if (cfg.wizard_dashboard_enable === "true") entries.push(["Traefik Dashboard", ov.dashboardUrl || ("https://traefik." + cfg.wizard_domain + "/dashboard")]);
-  }
-  (cfg.routes || []).forEach(r => {
-    const u = "https://" + (r.domains || [])[0] + (r.path_prefix || "");
-    entries.push([r.name, u]);
+  if (dom.fnos_host) entries.push(["飞牛主页", "https://" + dom.fnos_host]);
+  if (cfg.wizard_dashboard_enable === "true" && dom.base) entries.push(["Traefik Dashboard", ov.dashboardUrl]);
+  proxies.filter(p => p.enabled && p.source !== "tcp").forEach(p => {
+    (p.domains || []).slice(0, 1).forEach(d => entries.push([p.name, "https://" + d + (p.path_prefix || "")]));
   });
-  return '<div class="card"><h2>' + esc(tr("navOverview")) + '</h2><div class="grid">' +
-    stat("Traefik 管理 API", trk.ok ? "在线 · " + (trk.routers || []).length + " 路由" : "未就绪") +
+  return '<div class="card"><h2>总览</h2><div class="grid">' +
+    stat("Traefik", trk.ok ? "在线 · " + (trk.routers || []).length + " 路由" : "未就绪") +
     stat("HTTP / HTTPS 入口", (cfg.http_port || "-") + " / " + (cfg.https_port || "-")) +
     stat("飞牛主入口", (fnos.http_port || "-") + " / " + (fnos.https_port || "-")) +
-    stat("TLS 模式", cfg.wizard_tls_mode || "-") +
-    stat("Docker 容器", (dc.containers || []).length) +
-    stat("证书数量", (ov.certs || []).length) +
+    stat("基础域名 / 主页", (dom.base || "-") + " / " + (dom.fnos_host || "-")) +
+    stat("别名域名", (dom.aliases || []).join(", ") || "无") +
+    stat("代理条目", proxies.length + "（启用 " + proxies.filter(p => p.enabled).length + "）") +
     '</div></div>' +
     (alerts ? '<div class="card"><h2>预检告警</h2>' + alerts + '</div>' : "") +
+    '<div class="card"><h2>全部反代理（' + proxies.length + '）</h2><div class="scroll"><table><thead><tr><th>来源</th><th>名称</th><th>域名 / 子域名</th><th>后端 / 目标</th><th>中间件</th><th>生效</th><th></th></tr></thead><tbody>' +
+    (proxies.length ? proxies.map(p =>
+      '<tr><td>' + sourceTag(p.source) + '</td><td>' + esc(p.name) + '</td><td><code>' + esc((p.domains || []).join(" || ") + (p.path_prefix || "")) + '</code></td>' +
+      '<td><code>' + esc(p.target) + '</code></td><td>' + esc((p.middlewares || []).join(", ") || "默认") + '</td>' +
+      '<td>' + (p.active ? '<span class="badge ok">已加载</span>' : '<span class="badge warn">未加载</span>') + '</td>' +
+      '<td>' + (p.source === "fnos" || p.source === "wildcard" ? '<button class="ghost sm" data-go="entry">配置</button>' :
+        '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="' + (p.enabled ? "true" : "false") + '">' + (p.enabled ? "停用" : "启用") + '</button>' +
+        ' <button class="ghost sm delProxy" data-id="' + esc(p.id) + '">' + esc(tr("del")) + '</button>') + '</td></tr>'
+    ).join("") : '<tr><td colspan="7" class="muted">暂无代理条目</td></tr>') +
+    '</tbody></table></div></div>' +
     '<div class="card"><h2>入口速查</h2><div class="scroll"><table><thead><tr><th>服务</th><th>访问地址</th><th></th></tr></thead><tbody>' +
-    (entries.length ? entries.map(([n, u]) => '<tr><td>' + esc(n) + '</td><td><code>' + esc(u) + '</code></td><td><button class="ghost sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></td></tr>').join("") : '<tr><td colspan="3" class="muted">尚未配置域名或路由</td></tr>') +
+    (entries.length ? entries.map(([n, u]) => '<tr><td>' + esc(n) + '</td><td><code>' + esc(u) + '</code></td><td><button class="ghost sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></td></tr>').join("") : '<tr><td colspan="3" class="muted">尚未配置域名</td></tr>') +
     '</tbody></table></div></div>';
 }
 function pageDirectory() {
-  const rows = (cfg.routes || []).filter(r => r.tls !== false);
-  return '<div class="card"><h2>' + esc(tr("navOverview")) + '</h2><p class="muted">' + esc(tr("readOnlyTip")) + '</p>' +
-    '<div class="scroll"><table><thead><tr><th>服务</th><th>访问地址</th><th></th></tr></thead><tbody>' +
-    (rows.length ? rows.map(r => {
-      const u = "https://" + (r.domains || [])[0] + (r.path_prefix || "");
-      return '<tr><td>' + esc(r.name) + '</td><td><code>' + esc(u) + '</code></td><td><button class="sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></td></tr>';
-    }).join("") : '<tr><td colspan="3" class="muted">暂无已发布服务</td></tr>') +
+  const rows = (ov.proxies || []).filter(p => p.enabled && p.source !== "tcp" && p.source !== "wildcard");
+  return '<div class="card"><h2>服务目录</h2><p class="muted">' + esc(tr("readOnlyTip")) + '</p><div class="scroll"><table><thead><tr><th>服务</th><th>来源</th><th>访问地址</th><th></th></tr></thead><tbody>' +
+    (rows.length ? rows.map(p => {
+      const u = "https://" + (p.domains || [])[0] + (p.path_prefix || "");
+      return '<tr><td>' + esc(p.name) + '</td><td>' + sourceTag(p.source) + '</td><td><code>' + esc(u) + '</code></td><td><button class="sm copy" data-copy="' + esc(u) + '">' + esc(tr("copy")) + '</button></td></tr>';
+    }).join("") : '<tr><td colspan="4" class="muted">暂无已发布服务</td></tr>') +
     '</tbody></table></div></div>';
 }
 function pageEntry() {
-  const fnos = ov.fnos || {}, fw = (fnos.firewall_ports || []).join(", ");
+  const fnos = ov.fnos || {}, dom = ov.domain || {}, fw = (fnos.firewall_ports || []).join(", ");
   return '<div class="card"><h2>飞牛系统只读信息</h2><div class="grid">' +
     stat("HTTP 主入口", fnos.http_port) + stat("HTTPS 主入口", fnos.https_port) +
-    stat("强制 HTTPS", fnos.force_https ? "开" : "关") + stat("防火墙放行端口", fw) +
-    '</div><p class="muted">网关主机证书映射：' + esc((fnos.gateway_hosts || []).map(x => x.host).join(", ") || "无") + '</p></div>' +
-    '<div class="card"><h2>入口与飞牛主页反代</h2>' +
-    fld("http_port", "Traefik HTTP 端口", cfg.http_port, "如 80；与飞牛主入口冲突时请改端口") +
-    fld("https_port", "Traefik HTTPS 端口", cfg.https_port, "如 443") +
-    fld("wizard_domain", "基础域名", cfg.wizard_domain, "如 nas.example.com，用于飞牛主页与 Dashboard") +
-    fld("domain_aliases", "别名域名（逗号分隔）", (cfg.domain_aliases || []).join(", "), "生成 Host(a) || Host(b) 多域名规则") +
-    fld("wizard_tz", "时区", cfg.wizard_tz, "Asia/Shanghai") +
-    fld("fnos_http_port", "飞牛主页反代 · HTTP 上游", cfg.fnos_http_port || fnos.http_port, "飞牛 nginx 实际 HTTP 端口") +
-    fld("fnos_https_port", "飞牛主页反代 · HTTPS 上游", cfg.fnos_https_port || fnos.https_port, "飞牛 nginx 实际 HTTPS 端口") +
-    '<label class="check"><input type="checkbox" id="wizard_https_only" ' + (cfg.wizard_https_only === "true" ? "checked" : "") + '> 启用 HTTPS Only（HTTP 301 跳转 HTTPS）</label>' +
+    stat("强制 HTTPS", fnos.force_https ? "开" : "关") + stat("防火墙端口", fw) +
+    '</div><p class="muted">网关证书映射：' + esc((fnos.gateway_hosts || []).map(x => x.host).join(", ") || "无") + '</p></div>' +
+    '<div class="card"><h2>域名与入口</h2>' +
+    '<div class="row">' +
+    fld("wizard_base_domain", "基础域名（泛域名后缀）", cfg.wizard_base_domain || dom.base, "如 230126.best，子域名与泛域名均基于此") +
+    fld("wizard_fnos_host", "飞牛主页域名", cfg.wizard_fnos_host || dom.fnos_host, "如 fn.230126.best；TCP HostSNI 自动与其保持一致") +
+    '</div>' +
+    '<div class="row">' + fld("domain_aliases", "别名域名（逗号分隔）", (cfg.domain_aliases || dom.aliases || []).join(", "), "写入飞牛主页 Host 规则并在总览显示") + '</div>' +
+    '<label class="check"><input type="checkbox" id="wizard_wildcard" ' + (cfg.wizard_wildcard === "true" || cfg.wizard_wildcard === true ? "checked" : "") + '> 启用泛域名兜底（*.' + esc(cfg.wizard_base_domain || dom.base) + '，ACME HTTP-01 不支持）</label>' +
     '<label class="check"><input type="checkbox" id="fnos_proxy_enabled" ' + (cfg.fnos_proxy_enabled !== "false" ? "checked" : "") + '> 生成飞牛系统主页反代</label>' +
-    fld("trusted_ips", "X-Forwarded-* 可信 IP（逗号分隔）", (cfg.trusted_ips || []).join(", "), "含内网与上游代理 IP") +
-    fld("tls_min_version", "TLS 最低版本", cfg.tls_min_version || "VersionTLS13") +
+    '<label class="check"><input type="checkbox" id="wizard_https_only" ' + (cfg.wizard_https_only === "true" ? "checked" : "") + '> 启用 HTTPS Only</label>' +
+    '<h3>端口与转发</h3><div class="row">' +
+    fld("http_port", "Traefik HTTP 端口", cfg.http_port) + fld("https_port", "Traefik HTTPS 端口", cfg.https_port) +
+    fld("fnos_http_port", "飞牛 HTTP 上游端口", cfg.fnos_http_port || fnos.http_port) +
+    fld("fnos_https_port", "飞牛 HTTPS 上游端口", cfg.fnos_https_port || fnos.https_port) +
+    fld("wizard_tz", "时区", cfg.wizard_tz) +
+    '</div><div class="row">' + fld("trusted_ips", "可信 IP（逗号分隔）", (cfg.trusted_ips || []).join(", ")) +
+    fld("tls_min_version", "TLS 最低版本", cfg.tls_min_version || "VersionTLS13") + '</div>' +
+    '<p class="muted">TCP 透传 HostSNI 预览：<code>' + esc(cfg.wizard_fnos_host || dom.fnos_host) + '</code>（与飞牛主页一致）</p>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>';
-}
-function fld(id, label, value, help) {
-  return '<div class="field"><label for="' + id + '">' + esc(label) + '</label><input id="' + id + '" value="' + esc(value == null ? "" : value) + '">' +
-    (help ? '<span class="muted">' + esc(help) + '</span>' : '') + '</div>';
 }
 function pageCerts() {
   const fnos = ov.fnos || {}, inv = fnos.cert_inventory || [], local = ov.certs || [];
   const modes = [["fnos", "飞牛证书中心直挂（推荐）"], ["custom", "自有证书（上传到数据目录）"], ["acme", "Let's Encrypt (ACME)"], ["selfsigned", "自签证书（默认）"]];
   return '<div class="card"><h2>TLS 模式</h2><div class="row">' +
     modes.map(([v, l]) => '<label class="check"><input type="radio" name="tlsmode" value="' + v + '" ' + (cfg.wizard_tls_mode === v ? "checked" : "") + '> ' + esc(l) + '</label>').join("") +
-    '</div><p class="muted">飞牛证书中心直挂以只读方式挂载证书目录进 Traefik 容器；续期后更新权威路径即可热加载，无需复制私钥。</p>' +
+    '</div><p class="muted">泛域名需证书 SAN 覆盖 *.' + esc(cfg.wizard_base_domain || "") + '；ACME HTTP-01 不支持泛域名，请改用飞牛证书中心或自有泛域名证书。</p>' +
     '<h3>飞牛证书中心清单（只读）</h3><div class="scroll"><table><thead><tr><th>域名</th><th>SAN</th><th>有效期至</th><th>启用</th><th></th></tr></thead><tbody>' +
     (inv.length ? inv.map(c => '<tr><td>' + esc(c.domain) + '</td><td>' + esc((c.san || []).join(", ")) + '</td><td>' + esc(c.validTo ? new Date(c.validTo).toLocaleDateString() : "-") + '</td><td>' + (c.used ? "是" : "否") + '</td><td><button class="sm useCert" data-fc="' + esc(c.fullchain) + '" data-key="' + esc(c.privateKey) + '">选用</button></td></tr>').join("") : '<tr><td colspan="5" class="muted">未读取到证书中心清单</td></tr>') +
     '</tbody></table></div>' +
-    '<div class="row" style="margin-top:14px">' + fld("wizard_cert_host_dir", "证书挂载根目录（compose 挂载，改后需重启容器）", cfg.wizard_cert_host_dir || "/usr/trim/var/trim_connect/ssls") +
-    fld("fnos_cert_fullchain", "当前选用 fullchain 路径", cfg.fnos_cert_fullchain) + fld("fnos_cert_key", "当前选用私钥路径", cfg.fnos_cert_key) + '</div>' +
-    '<h3>自有证书 / ACME</h3><div class="row">' +
-    fld("wizard_cert_file", "数据目录证书文件名", cfg.wizard_cert_file || "fullchain.pem") +
-    fld("wizard_key_file", "数据目录私钥文件名", cfg.wizard_key_file || "privkey.pem") +
+    '<div class="row" style="margin-top:14px">' + fld("wizard_cert_host_dir", "证书挂载根目录", cfg.wizard_cert_host_dir || "/usr/trim/var/trim_connect/ssls") +
+    fld("fnos_cert_fullchain", "选用 fullchain 路径", cfg.fnos_cert_fullchain) + fld("fnos_cert_key", "选用私钥路径", cfg.fnos_cert_key) + '</div>' +
+    '<div class="row">' + fld("wizard_cert_file", "数据目录证书文件名", cfg.wizard_cert_file) + fld("wizard_key_file", "数据目录私钥文件名", cfg.wizard_key_file) +
     fld("wizard_acme_email", "ACME 邮箱", cfg.wizard_acme_email) +
     '<div class="field"><label>ACME 环境</label><select id="wizard_acme_ca"><option value="prod" ' + (cfg.wizard_acme_ca !== "staging" ? "selected" : "") + '>prod</option><option value="staging" ' + (cfg.wizard_acme_ca === "staging" ? "selected" : "") + '>staging</option></select></div></div>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
-    '<div class="card"><h2>上传自有证书（自动校验配对）</h2><div class="row">' +
+    '<div class="card"><h2>上传自有证书</h2><div class="row">' +
     '<div class="field"><label>证书 .crt/.pem</label><input type="file" id="certUpload"></div>' +
     '<div class="field"><label>私钥 .key</label><input type="file" id="keyUpload"></div>' +
     '<div class="field"><label>保存文件名</label><input id="certName" value="fullchain.pem"></div>' +
@@ -185,54 +223,97 @@ function pageCerts() {
     (local.length ? local.map(c => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.subject) + '</td><td>' + esc(c.notAfter) + '</td></tr>').join("") : '<tr><td colspan="3" class="muted">暂无</td></tr>') +
     '</tbody></table></div></div>';
 }
-function pageRoutes() {
-  const routes = cfg.routes || [], tcps = cfg.tcp_routes || [], disc = ov.docker || {};
-  return '<div class="card"><h2>HTTP 路由（' + routes.length + '）</h2><div class="scroll"><table><thead><tr><th>名称</th><th>域名 / 路径</th><th>后端</th><th>优先级</th><th></th></tr></thead><tbody>' +
-    (routes.length ? routes.map(r => '<tr><td>' + esc(r.name) + '</td><td><code>' + esc((r.domains || []).join(" || ")) + (r.path_prefix ? " && PathPrefix(" + esc(r.path_prefix) + ")" : "") + '</code></td><td><code>' + esc(r.target) + '</code></td><td>' + esc(r.priority || 10) + '</td><td><button class="sm ghost delRoute" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></td></tr>').join("") : '<tr><td colspan="5" class="muted">暂无路由</td></tr>') +
-    '</tbody></table></div>' +
-    '<h3>新增 / 编辑路由</h3><div class="row">' +
-    fld("r_name", "名称（英文）", "") + fld("r_domains", "域名（逗号分隔）", cfg.wizard_domain || "") +
-    fld("r_prefix", "路径前缀（可选）", "") + fld("r_target", "后端地址", "http://host.docker.internal:8080") +
-    fld("r_priority", "优先级", "10") + '</div>' +
-    '<label class="check"><input type="checkbox" id="r_strip"> 剥离路径前缀 stripPrefix</label>' +
-    '<label class="check"><input type="checkbox" id="r_pass" checked> passHostHeader</label>' +
-    '<button id="btnAddRoute">' + esc(tr("add")) + '</button></div>' +
-    '<div class="card"><h2>飞牛 App Center 映射向导</h2><p class="muted">App Center「自定义 URL」只是入口跳转地址，不自带反代。填写其访问端口/路径/自定义 URL，生成 Traefik 路由与建议填写值。</p>' +
-    '<div class="row">' + fld("m_port", "访问端口", "") + fld("m_path", "访问路径", "") + fld("m_url", "自定义 URL", "") +
-    '<div class="field"><label>映射模式</label><select id="m_mode"><option value="path">路径模式 PathPrefix</option><option value="subdomain">子域名模式</option></select></div>' +
-    '<button id="btnMap">' + esc(tr("preview")) + '</button></div><div id="mapResult"></div></div>' +
-    '<div class="card"><h2>TCP 透传（FN Connect / 飞牛 gRPC）</h2><div class="scroll"><table><thead><tr><th>名称</th><th>HostSNI</th><th>目标</th><th></th></tr></thead><tbody>' +
-    (tcps.length ? tcps.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(r.sni) + '</td><td><code>' + esc(r.address) + '</code></td><td><button class="sm ghost delTcp" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></td></tr>').join("") : '<tr><td colspan="4" class="muted">暂无 TCP 路由</td></tr>') +
-    '</tbody></table></div><div class="row" style="margin-top:12px">' +
-    fld("t_name", "名称", "feiniu-grpc") + fld("t_sni", "HostSNI 域名", cfg.wizard_domain ? "fn." + cfg.wizard_domain : "") +
-    fld("t_addr", "目标地址", "host.docker.internal:" + (ov.fnos ? ov.fnos.https_port : 56667)) +
-    '<button id="btnAddTcp">' + esc(tr("add")) + '</button></div></div>' +
-    '<div class="card"><h2>Docker 自动发现（' + (disc.containers || []).length + '）</h2><div class="scroll"><table><thead><tr><th>容器</th><th>镜像</th><th>网络</th><th>traefik.enable</th></tr></thead><tbody>' +
-    (disc.containers || []).map(c => '<tr><td>' + esc(c.name) + '</td><td>' + esc(c.image) + '</td><td>' + esc((c.networks || []).join(", ")) + '</td><td>' + esc(c.traefik_enable || "-") + '</td></tr>').join("") +
-    '</tbody></table></div></div>' +
-    '<div class="card"><h2>导入参考 compose 配置</h2><p class="muted">粘贴参考 external-service.yml / tcp-service.yml / middlewares.yml 内容，自动转换 http://:PORT、双域名、中间件开关与 TCP 透传，并剥离个性化密码哈希。</p>' +
-    '<textarea id="impText" placeholder="在此粘贴参考 compose 的 YAML 内容..."></textarea>' +
-    '<div class="row" style="margin-top:10px"><button id="btnImpPreview" class="ghost">' + esc(tr("preview")) + '</button><button id="btnImpApply">' + esc(tr("apply")) + '</button></div><div id="impResult"></div></div>';
-}
-function pageSecurity() {
-  const users = cfg.basic_auth_users || [], reds = cfg.redirects || [];
-  return '<div class="card"><h2>Dashboard 与 BasicAuth</h2>' +
-    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (cfg.wizard_dashboard_enable === "true" ? "checked" : "") + '> 启用远程 Dashboard（https://traefik.域名/dashboard + 密码）</label>' +
-    '<div class="row">' + fld("wizard_dashboard_user", "Dashboard 账号", cfg.wizard_dashboard_user || "admin") +
-    fld("wizard_dashboard_pass", "Dashboard 密码（留空保持原密码）", "") + '</div>' +
-    '<h3>通用 BasicAuth 用户</h3><div class="scroll"><table><thead><tr><th>用户</th></tr></thead><tbody>' +
-    users.map(u => '<tr><td>' + esc(u.user) + '</td></tr>').join("") + '</tbody></table></div>' +
-    '<div class="row" style="margin-top:10px">' + fld("ba_user", "用户名", "") + fld("ba_pass", "密码（至少 6 位）", "") + '<button id="btnAddUser">' + esc(tr("add")) + '</button></div>' +
-    '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
-    '<div class="card"><h2>中间件链与插件</h2>' +
-    '<label class="check"><input type="checkbox" id="cors_enabled" ' + (cfg.cors_enabled ? "checked" : "") + '> 启用 CORS 响应头（参考 compose 默认开启）</label>' +
-    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> 启用 xff-fix 插件（需 experimental.plugins 已配置）</label>' +
-    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> 启用 Coraza WAF 插件（需 experimental.plugins 已配置）</label>' +
-    '<p class="muted">官方 traefik:latest 可加载远程插件；本地插件 traefik-xff-to-xrealip 需预编译镜像，故默认关闭。</p>' +
-    '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
-    '<div class="card"><h2>别名域名跳转</h2><div class="scroll"><table><thead><tr><th>正则</th><th>替换</th></tr></thead><tbody>' +
-    (reds.length ? reds.map(r => '<tr><td><code>' + esc(r.regex) + '</code></td><td><code>' + esc(r.replacement) + '</code></td></tr>').join("") : '<tr><td colspan="2" class="muted">暂无</td></tr>') +
+function pageAppCenter() {
+  const base = (ov.domain || {}).base || cfg.wizard_base_domain || "";
+  return '<div class="card"><h2>飞牛 App Center 已安装应用（' + apps.length + '）</h2>' +
+    '<p class="muted">自动读取应用中心安装目录与容器信息。开启「Traefik 子域名代理」将生成独立子域名路由；飞牛应用中心的「自定义 URL」仍需手动填写为下方建议地址（它只改入口跳转，不自建反代）。</p>' +
+    '<div class="scroll"><table><thead><tr><th>应用</th><th>入口 ID / 端口 / 路径</th><th>容器 / 网络</th><th>Traefik 子域名代理</th><th>建议自定义 URL</th><th></th></tr></thead><tbody>' +
+    (apps.length ? apps.map(a => {
+      const r = a.proxy_route || {};
+      const sub = r.subdomain || a.app_dir.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      const url = "https://" + subHost(sub, base);
+      return '<tr><td><strong>' + esc(a.title) + '</strong><br><span class="muted">' + esc(a.allUsers ? "所有用户" : "仅管理员") + '</span></td>' +
+        '<td><code>' + esc(a.app_id) + '</code><br><span class="muted">' + esc(a.protocol + " :" + (a.port || "?") + " " + (a.url || "/")) + '</span></td>' +
+        '<td><span class="muted">' + esc(a.container || "-") + '</span><br>' + esc((a.networks || []).join(", ")) + '</td>' +
+        '<td><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> ' +
+        '子域名 <input class="acSub" data-id="' + esc(a.app_id) + '" value="' + esc(sub) + '" style="width:110px;display:inline-block"> .' + esc(base) +
+        ' <button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></td>' +
+        '<td><code>' + esc(url) + '</code></td><td><button class="ghost sm copy" data-copy="' + esc(url) + '">' + esc(tr("copy")) + '</button></td></tr>';
+    }).join("") : '<tr><td colspan="6" class="muted">未检测到已安装应用（请确认 /host/appcenter 挂载）</td></tr>') +
     '</tbody></table></div></div>';
+}
+function pageDocker() {
+  const base = (ov.domain || {}).base || cfg.wizard_base_domain || "";
+  return '<div class="card"><h2>Docker 自动发现与交互（' + dock.length + '）</h2>' +
+    '<p class="muted">统一走 trim-default 网络：同网络容器用容器名直连，其余用 host.docker.internal 映射端口。启用后生成 Traefik 文件路由，无需修改容器标签。</p>' +
+    '<div class="scroll"><table><thead><tr><th>容器</th><th>网络</th><th>端口</th><th>启用 / 端口 / 子域名 / 中间件</th></tr></thead><tbody>' +
+    (dock.length ? dock.map(c => {
+      const r = c.proxy_route || {};
+      const ports = c.ports || [];
+      const portOpts = ports.map(p => '<option value="' + (p.public || p.private) + '" ' + (String(r.meta && r.meta.port) === String(p.public || p.private) ? "selected" : "") + '>' + (p.public ? p.public + "→" : "内部 ") + p.private + '</option>').join("");
+      const sub = r.subdomain || c.name.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+      return '<tr><td><strong>' + esc(c.name) + '</strong><br><span class="muted">' + esc(c.image) + '</span></td>' +
+        '<td>' + esc((c.networks || []).join(", ")) + '</td>' +
+        '<td>' + (ports.length ? ports.map(p => '<code>' + (p.public ? p.public + ":" : "") + p.private + '</code>').join(" ") : '<span class="muted">无映射</span>') + '</td>' +
+        '<td><label class="check" style="display:inline-block"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 反代</label>' +
+        ' <select class="dkPort" data-name="' + esc(c.name) + '" style="width:110px;display:inline-block">' + (portOpts || '<option value="">无端口</option>') + '</select>' +
+        ' <input class="dkSub" data-name="' + esc(c.name) + '" value="' + esc(sub) + '" style="width:110px;display:inline-block">.' + esc(base) +
+        ' <select class="dkMid" data-name="' + esc(c.name) + '" multiple size="2" style="width:120px;display:inline-block;vertical-align:middle">' + middlewareOptions(r.middlewares) + '</select>' +
+        ' <button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button>' +
+        '<div class="muted">建议地址：<code>http://' + esc((c.recommended_target || "").replace(/^https?:\/\//, "")) + '</code></div></td></tr>';
+    }).join("") : '<tr><td colspan="4" class="muted">无容器</td></tr>') +
+    '</tbody></table></div></div>';
+}
+function pageCustom() {
+  const rows = (cfg.routes || []).filter(r => r.source === "custom");
+  const base = (ov.domain || {}).base || cfg.wizard_base_domain || "";
+  return '<div class="card"><h2>自定义反代理（' + rows.length + '）</h2><div class="scroll"><table><thead><tr><th>名称</th><th>子域名 / 域名</th><th>外部 URL</th><th>中间件</th><th>生效</th><th></th></tr></thead><tbody>' +
+    (rows.length ? rows.map(r => '<tr><td>' + esc(r.name) + '</td><td><code>' + esc((r.domains || []).join(" || ")) + '</code></td><td><code>' + esc(r.target) + '</code></td>' +
+      '<td>' + esc((r.middlewares || []).join(", ") || "默认") + '</td><td>' + (r.enabled !== false ? "启用" : "停用") + '</td>' +
+      '<td><button class="ghost sm delProxy" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></td></tr>').join("") : '<tr><td colspan="6" class="muted">暂无自定义反代</td></tr>') +
+    '</tbody></table></div>' +
+    '<h3>新增自定义反代</h3><div class="row">' +
+    fld("cu_name", "名称（英文）", "") + fld("cu_sub", "子域名（或完整域名）", "") +
+    fld("cu_url", "外部 URL（http/https）", "https://192.168.1.10:8006") +
+    fld("cu_prefix", "路径前缀（可选）", "") + '</div>' +
+    '<div class="field"><label>适用中间件（可多选）</label><select id="cu_mid" multiple size="3">' + middlewareOptions([]) + '</select></div>' +
+    '<label class="check"><input type="checkbox" id="cu_insecure"> 后端自签证书（insecureSkipVerify）</label>' +
+    '<button id="btnAddCustom">添加自定义反代</button></div>';
+}
+function pageMiddlewares() {
+  const profiles = cfg.middleware_profiles || [], users = cfg.basic_auth_users || [], reds = cfg.redirects || [];
+  const routes = cfg.routes || [];
+  return '<div class="card"><h2>逐路由中间件（' + routes.length + '）</h2><p class="muted">为任意代理选择已命名中间件预设或内置中间件，保存后热加载。</p>' +
+    '<div class="scroll"><table><thead><tr><th>路由</th><th>来源</th><th>中间件</th><th></th></tr></thead><tbody>' +
+    (routes.length ? routes.map(r => '<tr><td>' + esc(r.name) + '</td><td>' + sourceTag(r.source) + '</td>' +
+      '<td><select class="rtMid" data-id="' + esc(r.id || r.name) + '" multiple size="3">' + middlewareOptions(r.middlewares) + '</select></td>' +
+      '<td><button class="sm rtMidSave" data-id="' + esc(r.id || r.name) + '">保存中间件</button></td></tr>').join("") : '<tr><td colspan="4" class="muted">暂无路由</td></tr>') +
+    '</tbody></table></div></div>' +
+    '<div class="card"><h2>命名中间件预设（' + profiles.length + '）</h2><div class="scroll"><table><thead><tr><th>名称</th><th>类型</th><th>配置</th><th></th></tr></thead><tbody>' +
+    (profiles.length ? profiles.map(p => '<tr><td>' + esc(p.name) + '</td><td>' + esc(p.type) + '</td><td><code>' + esc(JSON.stringify({headers:p.headers,prefixes:p.prefixes,host:p.host,regex:p.regex,replacement:p.replacement})) + '</code></td>' +
+      '<td><button class="ghost sm delProfile" data-name="' + esc(p.name) + '">' + esc(tr("del")) + '</button></td></tr>').join("") : '<tr><td colspan="4" class="muted">暂无预设</td></tr>') +
+    '</tbody></table></div><h3>新增预设</h3><div class="row">' +
+    fld("mp_name", "名称", "") +
+    '<div class="field"><label>类型</label><select id="mp_type"><option value="headers">headers（自定义响应头）</option><option value="stripPrefix">stripPrefix</option><option value="fixHost">fixHost</option><option value="redirectRegex">redirectRegex</option></select></div>' +
+    fld("mp_val", "值（headers 写 k=v 逗号分隔；prefix 写 /app；fixHost 写域名；redirect 写 正则=>替换）", "") +
+    '</div><button id="btnAddProfile">添加预设</button></div>' +
+    '<div class="card"><h2>Dashboard 与 BasicAuth</h2>' +
+    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (cfg.wizard_dashboard_enable === "true" ? "checked" : "") + '> 启用远程 Dashboard（https://traefik.基础域名/dashboard）</label>' +
+    '<div class="row">' + fld("wizard_dashboard_user", "Dashboard 账号", cfg.wizard_dashboard_user || "admin") + fld("wizard_dashboard_pass", "Dashboard 密码（留空保持原密码）", "") + '</div>' +
+    '<h3>BasicAuth 用户</h3><div class="scroll"><table><thead><tr><th>用户</th></tr></thead><tbody>' + users.map(u => '<tr><td>' + esc(u.user) + '</td></tr>').join("") + '</tbody></table></div>' +
+    '<div class="row" style="margin-top:10px">' + fld("ba_user", "用户名", "") + fld("ba_pass", "密码（至少 6 位）", "") + '<button id="btnAddUser">' + esc(tr("add")) + '</button></div>' +
+    '<h3>全局中间件开关</h3>' +
+    '<label class="check"><input type="checkbox" id="cors_enabled" ' + (cfg.cors_enabled ? "checked" : "") + '> CORS 响应头</label>' +
+    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件</label>' +
+    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件</label>' +
+    '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
+    '<div class="card"><h2>TCP 透传（HostSNI 与飞牛主页一致）</h2>' +
+    '<div class="scroll"><table><thead><tr><th>名称</th><th>SNI</th><th>目标</th><th></th></tr></thead><tbody>' +
+    (routes.filter(r => r.source === "tcp").map(r => '<tr><td>' + esc(r.name) + '</td><td>' + esc(cfg.wizard_fnos_host || "") + '</td><td><code>' + esc(r.target) + '</code></td><td><button class="ghost sm delProxy" data-id="' + esc(r.id || r.name) + '">' + esc(tr("del")) + '</button></td></tr>').join("") || '<tr><td colspan="4" class="muted">暂无</td></tr>') +
+    '</tbody></table></div><div class="row" style="margin-top:10px">' + fld("t_name", "名称", "feiniu-grpc") +
+    fld("t_addr", "目标地址", "host.docker.internal:" + (ov.fnos ? ov.fnos.https_port : 56667)) + '<button id="btnAddTcp">添加 TCP 透传</button></div></div>' +
+    '<div class="card"><h2>导入参考 compose 配置</h2><textarea id="impText" placeholder="粘贴参考 external-service.yml / tcp-service.yml / middlewares.yml 内容"></textarea>' +
+    '<div class="row" style="margin-top:10px"><button id="btnImpPreview" class="ghost">' + esc(tr("preview")) + '</button><button id="btnImpApply">' + esc(tr("apply")) + '</button></div><div id="impResult"></div></div>';
 }
 function pageLogs() {
   const trk = ov.traefik || {};
@@ -240,55 +321,64 @@ function pageLogs() {
     stat("Routers", (trk.routers || []).length) + stat("Services", (trk.services || []).length) +
     stat("Middlewares", (trk.middlewares || []).length) + stat("TLS 证书", trk.tls_certs || 0) +
     '</div><p class="muted">' + esc(trk.error || "数据来自 Traefik /api/rawdata") + '</p>' +
-    (ov.dashboardUrl ? '<p><button class="ghost" id="btnDash">' + esc(ov.dashboardUrl) + '</button></p>' : "") + '</div>' +
-    '<div class="card"><h2>运行日志（data/traefik.log）</h2><button id="btnLogs" class="ghost">' + esc(tr("refresh")) + '</button><pre id="logBox">加载中...</pre></div>';
+    (ov.dashboardUrl && cfg.wizard_dashboard_enable === "true" ? '<p><button class="ghost" id="btnDash">' + esc(ov.dashboardUrl) + '</button></p>' : "") + '</div>' +
+    '<div class="card"><h2>日志（data/traefik.log）</h2><button id="btnLogs" class="ghost">' + esc(tr("refresh")) + '</button><pre id="logBox">加载中...</pre></div>';
 }
 function pageSettings() {
-  return '<div class="card"><h2>飞牛系统集成</h2><p class="muted">本应用走统一网关 /app/traefik，管理入口仅管理员可见；普通用户可通过「Traefik 服务目录」查看已发布地址。</p>' +
-    '<button id="btnOpenSettings" class="ghost">' + esc(tr("fnosSettings")) + '</button></div>' +
-    '<div class="card"><h2>数据与升级</h2><p class="muted">配置真相：数据目录 state.json；动态配置为 zz-generated-*.yml；旧版 external-service.yml 与 certificates/ 在升级时保留。每次重生成自动备份最近 5 份。</p>' +
+  return '<div class="card"><h2>飞牛系统集成</h2><p class="muted">管理入口 /app/traefik 仅管理员可见；普通用户可通过「Traefik 服务目录」查看已发布地址。统一使用 trim-default 网络，证书中心与 App Center 只读挂载。</p>' +
+    '<button id="btnOpenSettings" class="ghost" ' + (hasBridge() ? "" : "disabled") + '>' + esc(tr("fnosSettings")) + '</button>' +
+    (!hasBridge() ? '<p class="muted">当前为独立浏览器环境，宿主桥不可用；请在飞牛桌面/App 内打开，或前往应用中心 → 应用设置。</p>' : "") + '</div>' +
+    '<div class="card"><h2>数据与升级</h2><p class="muted">配置真相：数据目录 state.json；动态配置为 zz-generated-*.yml；升级保留 external-service.yml 与 certificates/。</p>' +
     '<button id="btnReload" class="ghost">重新生成并校验</button></div>';
 }
 function bindPage() {
   document.querySelectorAll(".copy").forEach(b => b.onclick = () => copyText(b.dataset.copy));
+  document.querySelectorAll("[data-go]").forEach(b => b.onclick = () => { tab = b.dataset.go; render(); });
   const save = document.getElementById("saveCfg");
   if (save) save.onclick = saveConfig;
   const bs = document.getElementById("btnSettings");
-  if (bs) bs.onclick = () => sdk.openAppSetting().catch(e => toast(String(e), true));
-  if (tab === "entry") bindEntry();
+  if (bs) bs.onclick = openFnSettings;
+  if (tab === "overview") bindOverview();
   if (tab === "certs") bindCerts();
-  if (tab === "routes") bindRoutes();
-  if (tab === "security") bindSecurity();
+  if (tab === "appcenter") bindAppCenter();
+  if (tab === "docker") bindDocker();
+  if (tab === "custom") bindCustom();
+  if (tab === "middlewares") bindMiddlewares();
   if (tab === "logs") bindLogs();
   if (tab === "settings") bindSettings();
 }
 async function post(path, body, msg) {
-  saveBtn(true);
   try { const r = await api(path, "POST", body); toast(msg || "已保存并热加载"); await load(); return r; }
-  catch (e) { toast("操作失败: " + e.message, true); render(); return null; }
+  catch (e) { toast("操作失败: " + e.message, true); return null; }
 }
+function baseDomain() { return (ov.domain || {}).base || cfg.wizard_base_domain || ""; }
 async function saveConfig() {
   const f = {};
   if (tab === "entry") {
-    ["http_port","https_port","wizard_domain","wizard_tz","fnos_http_port","fnos_https_port","trusted_ips","tls_min_version"].forEach(k => f[k] = val(k));
+    ["http_port","https_port","wizard_base_domain","wizard_fnos_host","fnos_http_port","fnos_https_port","wizard_tz","trusted_ips","tls_min_version"].forEach(k => f[k] = val(k));
     f.domain_aliases = splitLines(val("domain_aliases"));
-    f.wizard_https_only = chk("wizard_https_only") ? "true" : "false";
+    f.wizard_wildcard = chk("wizard_wildcard") ? "true" : "false";
     f.fnos_proxy_enabled = chk("fnos_proxy_enabled") ? "true" : "false";
+    f.wizard_https_only = chk("wizard_https_only") ? "true" : "false";
   } else if (tab === "certs") {
     const m = document.querySelector('input[name="tlsmode"]:checked');
     f.wizard_tls_mode = m ? m.value : "selfsigned";
     ["wizard_cert_host_dir","fnos_cert_fullchain","fnos_cert_key","wizard_cert_file","wizard_key_file","wizard_acme_email","wizard_acme_ca"].forEach(k => f[k] = val(k));
-  } else if (tab === "security") {
+  } else if (tab === "middlewares") {
     f.wizard_dashboard_enable = chk("wizard_dashboard_enable") ? "true" : "false";
     f.wizard_dashboard_user = val("wizard_dashboard_user");
     if (val("wizard_dashboard_pass")) f.wizard_dashboard_pass = val("wizard_dashboard_pass");
-    f.cors_enabled = chk("cors_enabled");
-    f.xff_fix_enabled = chk("xff_fix_enabled");
-    f.waf_enabled = chk("waf_enabled");
+    f.cors_enabled = chk("cors_enabled"); f.xff_fix_enabled = chk("xff_fix_enabled"); f.waf_enabled = chk("waf_enabled");
   }
   await post("/config", f);
 }
-function bindEntry() {}
+function bindOverview() {
+  document.querySelectorAll(".toggleProxy").forEach(b => b.onclick = () =>
+    post("/routes/toggle", {id: b.dataset.id, enabled: b.dataset.enabled !== "true"}, "已切换代理状态"));
+  document.querySelectorAll(".delProxy").forEach(b => b.onclick = () => {
+    if (confirm("删除该代理？")) post("/routes/delete", {id: b.dataset.id}, "已删除代理");
+  });
+}
 function bindCerts() {
   document.querySelectorAll(".useCert").forEach(b => b.onclick = () => {
     const m = document.querySelector('input[name="tlsmode"][value="fnos"]');
@@ -303,76 +393,110 @@ function bindCerts() {
     const cf = document.getElementById("certUpload").files[0], kf = document.getElementById("keyUpload").files[0];
     if (!cf || !kf) return toast("请选择证书与私钥文件", true);
     const name = val("certName") || "fullchain.pem";
-    const keyName = name.replace(/\.(pem|crt)$/i, "") + ".key";
-    try {
-      await post("/certs", {certFile: name, keyFile: keyName, certPem: await cf.text(), keyPem: await kf.text()}, "证书已导入并启用");
-    } catch (e) {}
+    await post("/certs", {certFile: name, keyFile: name.replace(/\.(pem|crt)$/i, "") + ".key", certPem: await cf.text(), keyPem: await kf.text()}, "证书已导入并启用");
   };
 }
-function bindRoutes() {
-  const add = document.getElementById("btnAddRoute");
-  if (add) add.onclick = () => post("/routes", {route: {
-    id: "r-" + val("r_name"),
-    name: val("r_name"),
-    domains: splitLines(val("r_domains")),
-    path_prefix: val("r_prefix"),
-    strip_prefix: chk("r_strip"),
-    target: val("r_target"),
-    entrypoints: ["websecure"],
-    tls: true,
-    pass_host_header: chk("r_pass"),
-    priority: parseInt(val("r_priority") || "10", 10)
-  }}, "路由已保存");
-  document.querySelectorAll(".delRoute").forEach(b => b.onclick = () => {
-    if (confirm("删除该路由？")) post("/routes/delete", {id: b.dataset.id}, "路由已删除");
+function cleanName(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "app"; }
+function bindAppCenter() {
+  document.querySelectorAll(".acSave").forEach(b => b.onclick = () => {
+    const id = b.dataset.id, sub = document.querySelector('.acSub[data-id="' + id + '"]').value.trim();
+    const en = document.querySelector('.acEnable[data-id="' + id + '"]').checked;
+    const a = apps.find(x => x.app_id === id);
+    if (!a || !sub || !a.port) return toast("子域名或端口缺失，无法启用", true);
+    const name = cleanName(sub);
+    post("/routes", {route: {
+      id: "app-" + name, name: name, source: "appcenter", enabled: en, subdomain: sub,
+      domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
+      target: "http://host.docker.internal:" + a.port, entrypoints: ["websecure"], tls: true, priority: 10,
+      middlewares: ["secure-headers"], meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: a.port}
+    }}, "App Center 代理已保存");
   });
-  const addTcp = document.getElementById("btnAddTcp");
-  if (addTcp) addTcp.onclick = () => post("/tcp/routes", {route: {
-    id: "t-" + val("t_name"), name: val("t_name"), sni: val("t_sni"),
-    address: val("t_addr"), entrypoints: ["websecure"], passthrough: true
-  }}, "TCP 路由已保存");
-  document.querySelectorAll(".delTcp").forEach(b => b.onclick = () => {
-    if (confirm("删除该 TCP 路由？")) post("/tcp/routes/delete", {id: b.dataset.id}, "TCP 路由已删除");
+}
+function bindDocker() {
+  document.querySelectorAll(".dkSave").forEach(b => b.onclick = () => {
+    const cname = b.dataset.name;
+    const c = dock.find(x => x.name === cname);
+    if (!c) return;
+    const en = document.querySelector('.dkEnable[data-name="' + cname + '"]').checked;
+    const port = document.querySelector('.dkPort[data-name="' + cname + '"]').value;
+    const sub = document.querySelector('.dkSub[data-name="' + cname + '"]').value.trim();
+    const mids = Array.from(document.querySelectorAll('.dkMid[data-name="' + cname + '"] option:checked')).map(o => o.value);
+    if (!port || !sub) return toast("请选择端口并填写子域名", true);
+    const name = cleanName(sub);
+    const target = (c.networks || []).indexOf("trim-default") >= 0
+      ? "http://" + cname + ":" + port : "http://host.docker.internal:" + port;
+    post("/routes", {route: {
+      id: "dk-" + name, name: name, source: "docker", enabled: en, subdomain: sub,
+      domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
+      target: target, entrypoints: ["websecure"], tls: true, priority: 10,
+      middlewares: mids.length ? mids : ["secure-headers"], meta: {container: cname, port: port}
+    }}, "Docker 代理已保存");
   });
-  const map = document.getElementById("btnMap");
-  if (map) map.onclick = async () => {
-    const q = "?port=" + encodeURIComponent(val("m_port")) + "&path=" + encodeURIComponent(val("m_path")) +
-      "&url=" + encodeURIComponent(val("m_url")) + "&mode=" + encodeURIComponent(val("m_mode"));
-    try {
-      const d = await api("/appcenter/map" + q);
-      document.getElementById("mapResult").innerHTML =
-        '<div class="alert">Traefik 规则：<code>' + esc(d.label) + '</code><br>后端：<code>' + esc(d.target) + '</code><br>' +
-        'App Center「自定义 URL」建议填写：<code>' + esc(d.appcenter_custom_url) + '</code> ' +
-        '<button class="sm copy" data-copy="' + esc(d.appcenter_custom_url) + '">' + esc(tr("copy")) + '</button><br>' +
-        '<button class="sm" id="btnMapApply">生成 Traefik 路由</button></div>';
-      document.querySelector("#mapResult .copy").onclick = e => copyText(e.target.dataset.copy);
-      document.getElementById("btnMapApply").onclick = () => post("/routes", {route: {
-        id: "r-" + d.name, name: d.name, domains: d.domains, path_prefix: d.path_prefix,
-        strip_prefix: d.strip_prefix, target: d.target || "http://host.docker.internal:" + val("m_port"),
-        entrypoints: ["websecure"], tls: true, pass_host_header: true, priority: 20,
-        note: "App Center 映射"
-      }}, "已生成路由，请到飞牛应用中心填写建议自定义 URL");
-    } catch (e) { toast("映射失败: " + e.message, true); }
+}
+function bindCustom() {
+  const b = document.getElementById("btnAddCustom");
+  if (b) b.onclick = () => {
+    const name = cleanName(val("cu_name") || val("cu_sub"));
+    const domains = [subHost(val("cu_sub"), baseDomain())];
+    const url = val("cu_url");
+    if (!name || !url || domains[0].indexOf(".") < 0) return toast("请填写名称、子域名与外部 URL", true);
+    const mids = sel("cu_mid");
+    post("/routes", {route: {
+      id: "cu-" + name, name: name, source: "custom", enabled: true, subdomain: val("cu_sub"),
+      domains: domains, path_prefix: val("cu_prefix"), strip_prefix: false,
+      target: url, entrypoints: ["websecure"], tls: true, priority: 10,
+      middlewares: mids.length ? mids : ["secure-headers"],
+      servers_transport: chk("cu_insecure") ? "insecure-skip" : ""
+    }}, "自定义反代已添加");
   };
-  const prev = document.getElementById("btnImpPreview"), apply = document.getElementById("btnImpApply");
+}
+function bindMiddlewares() {
+  document.querySelectorAll(".rtMidSave").forEach(b => b.onclick = () => {
+    const rid = b.dataset.id;
+    const mids = Array.from(document.querySelectorAll('.rtMid[data-id="' + rid + '"] option:checked')).map(o => o.value);
+    const r = (cfg.routes || []).find(x => (x.id || x.name) === rid);
+    if (!r) return;
+    const item = Object.assign({}, r, {middlewares: mids});
+    post("/routes", {route: item}, "中间件已更新");
+  });
+  document.querySelectorAll(".delProfile").forEach(b => b.onclick = () => {
+    if (confirm("删除中间件预设？")) post("/middlewares/delete", {name: b.dataset.name}, "已删除预设");
+  });
+  const bu = document.getElementById("btnAddUser");
+  if (bu) bu.onclick = () => post("/auth", {user: val("ba_user"), pass: val("ba_pass")}, "BasicAuth 用户已保存");
+  const bp = document.getElementById("btnAddProfile");
+  if (bp) bp.onclick = () => {
+    const name = cleanName(val("mp_name")), typ = val("mp_type"), raw = val("mp_val");
+    if (!name || !raw) return toast("请填写名称与值", true);
+    const p = {name: name, type: typ};
+    if (typ === "headers") { p.headers = {}; splitLines(raw).forEach(x => { const i = x.indexOf("="); if (i > 0) p.headers[x.slice(0, i).trim()] = x.slice(i + 1).trim(); }); }
+    else if (typ === "stripPrefix") p.prefixes = splitLines(raw);
+    else if (typ === "fixHost") p.host = raw;
+    else if (typ === "redirectRegex") { const i = raw.indexOf("=>"); p.regex = i > 0 ? raw.slice(0, i).trim() : raw; p.replacement = i > 0 ? raw.slice(i + 2).trim() : ""; }
+    post("/middlewares", {profile: p}, "中间件预设已保存");
+  };
+  const bt = document.getElementById("btnAddTcp");
+  if (bt) bt.onclick = () => {
+    const name = cleanName(val("t_name") || "feiniu-grpc");
+    post("/routes", {route: {
+      id: "tcp-" + name, name: name, source: "tcp", enabled: true, subdomain: "",
+      domains: [cfg.wizard_fnos_host || baseDomain()], path_prefix: "", target: val("t_addr"),
+      entrypoints: ["websecure"], tls: true, passthrough: true, priority: 100, middlewares: []
+    }}, "TCP 透传已添加");
+  };
   const runImp = async (doApply) => {
     const content = val("impText");
     if (!content) return toast("请先粘贴配置内容", true);
     try {
       const d = await api("/reference/import", "POST", {content: content, apply: doApply});
       const p = d.preview || d;
-      document.getElementById("impResult").innerHTML =
-        '<div class="alert">可导入：HTTP 路由 ' + (p.routes || []).length + '，TCP 路由 ' + (p.tcp_routes || []).length +
-        '，跳转 ' + (p.redirects || []).length + '，BasicAuth 用户 ' + (p.basic_auth_users || []).length + '</div>';
+      document.getElementById("impResult").innerHTML = '<div class="alert">可导入：HTTP 路由 ' + (p.routes || []).length + '，TCP 路由 ' + (p.tcp_routes || []).length + '，跳转 ' + (p.redirects || []).length + '，用户 ' + (p.basic_auth_users || []).length + '</div>';
       if (doApply) { toast("导入成功"); await load(); }
     } catch (e) { toast("导入失败: " + e.message, true); }
   };
-  if (prev) prev.onclick = () => runImp(false);
-  if (apply) apply.onclick = () => { if (confirm("将导入的路由合并到当前配置？")) runImp(true); };
-}
-function bindSecurity() {
-  const b = document.getElementById("btnAddUser");
-  if (b) b.onclick = () => post("/auth", {user: val("ba_user"), pass: val("ba_pass")}, "BasicAuth 用户已保存");
+  const pv = document.getElementById("btnImpPreview"), ap = document.getElementById("btnImpApply");
+  if (pv) pv.onclick = () => runImp(false);
+  if (ap) ap.onclick = () => { if (confirm("将导入的路由合并到当前配置？")) runImp(true); };
 }
 async function fetchLogs() {
   try {
@@ -381,16 +505,13 @@ async function fetchLogs() {
   } catch (e) { document.getElementById("logBox").textContent = "读取失败: " + e.message; }
 }
 function bindLogs() {
-  const b = document.getElementById("btnLogs");
-  if (b) b.onclick = fetchLogs;
+  const b = document.getElementById("btnLogs"); if (b) b.onclick = fetchLogs;
   const d = document.getElementById("btnDash");
-  if (d) d.onclick = () => sdk.openURL(ov.dashboardUrl, "_blank").catch(() => copyText(ov.dashboardUrl));
+  if (d) d.onclick = () => { if (hasBridge()) sdk.openURL(ov.dashboardUrl, "_blank").catch(() => copyText(ov.dashboardUrl)); else copyText(ov.dashboardUrl); };
   fetchLogs();
 }
 function bindSettings() {
-  const o = document.getElementById("btnOpenSettings");
-  if (o) o.onclick = () => sdk.openAppSetting().catch(e => toast(String(e), true));
-  const r = document.getElementById("btnReload");
-  if (r) r.onclick = () => post("/reload", {}, "已重新生成并校验");
+  const o = document.getElementById("btnOpenSettings"); if (o) o.onclick = openFnSettings;
+  const r = document.getElementById("btnReload"); if (r) r.onclick = () => post("/reload", {}, "已重新生成并校验");
 }
 init();

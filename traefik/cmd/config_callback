@@ -25,6 +25,7 @@ wizard_keys = [
     "wizard_cert_host_dir", "wizard_acme_email", "wizard_acme_ca",
     "wizard_https_only", "wizard_dashboard_enable", "wizard_dashboard_user",
     "wizard_dashboard_pass", "fnos_proxy_enabled",
+    "domain_aliases", "wizard_base_domain", "wizard_fnos_host", "wizard_wildcard",
 ]
 for k in wizard_keys:
     v = os.environ.get(k)

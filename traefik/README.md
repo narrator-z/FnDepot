@@ -1,10 +1,20 @@
-# Traefik（fnOS 2.0）
+# Traefik（fnOS 2.1）
 
 飞牛 fnOS 通用版 Traefik 应用：自带统一网关管理界面，自动读取飞牛主入口与证书中心，支持 Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。
 
 > 设计参考成熟部署 `ref/traefik-proxy`，已把个性化域名/证书/公网 IP 抽象为通用模板与可导入转换器，适配任意飞牛用户。
 
-## 核心特性
+## v2.1 核心特性
+
+- **统一路由账本**：App Center 映射、Docker 自动发现、自定义外部 URL、TCP 透传统一落在 `state.json` 的 `routes`，总览页汇总全部代理与生效状态。
+- **App Center 应用列表**：只读扫描 `/vol1/@appcenter/*/ui/config` 与容器信息，列出已安装应用（标题、入口、端口、路径、网关前缀、可见性），一键开关 Traefik 子域名代理并复制建议自定义 URL。
+- **Docker 交互**：逐容器开关反代、选择端口、设置子域名与中间件，统一走 `trim-default` 网络（同网络容器名直连，其余 `host.docker.internal`）。
+- **自定义外部反代**：任意 http/https 外部 URL + 子域名，支持自签后端 `insecure-skip`。
+- **逐路由中间件**：支持命名中间件预设（headers / stripPrefix / fixHost / redirectRegex）与内置中间件多选。
+- **单域名 + 泛域名**：基础域名 `230126.best` + 飞牛主页 `fn.230126.best` + 可选 `*.230126.best` 兜底；TCP `HostSNI` 始终与飞牛主页一致。
+- **宿主桥保护**：独立浏览器打开时「飞牛应用设置」不再抛错，给出可读提示。
+
+## 原有特性
 
 - **统一网关管理 SPA**：飞牛桌面/App 打开 `/app/traefik` 进入管理界面，管理员以 `X-Trim-Isadmin` 鉴权；普通用户可通过 `traefik.directory`（`/app/traefik/dir`）查看只读服务目录。
 - **飞牛主入口集成**：只读解析 `/usr/trim/etc/network_gateway_setting.conf`、`network_gateway_cert.conf`、`network_cert_all.conf`、`fw.conf`，自动取飞牛 HTTP/HTTPS 主入口端口作为反代上游并做端口冲突预检。

@@ -38,10 +38,10 @@
       },
       {
         "type": "text",
-        "field": "wizard_domain",
-        "label": "基础域名（必填）",
+        "field": "wizard_base_domain",
+        "label": "基础域名（泛域名后缀，必填）",
         "initValue": "",
-        "helpText": "你的公网/内网域名，例如 nas.example.com。将用于 TLS 证书(ACME 的 SAN)与反代路由的 Host 匹配；访问 https://你的域名 即反代到飞牛主页。",
+        "helpText": "如 230126.best；用于泛域名 *.230126.best、子域名后缀与 ACME SAN。",
         "rules": [
           {
             "required": true,
@@ -49,9 +49,23 @@
           },
           {
             "pattern": "^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
-            "message": "请输入合法域名，如 nas.example.com"
+            "message": "请输入合法域名，如 230126.best"
           }
         ]
+      },
+      {
+        "type": "text",
+        "field": "wizard_fnos_host",
+        "label": "飞牛主页域名",
+        "initValue": "",
+        "helpText": "如 fn.230126.best；TCP 透传 HostSNI 自动与其保持一致。留空则默认 fn.<基础域名>。"
+      },
+      {
+        "type": "switch",
+        "field": "wizard_wildcard",
+        "label": "启用泛域名兜底（*.基础域名）",
+        "initValue": "false",
+        "helpText": "生成低优先级 HostRegexp 兜底路由；需证书 SAN 覆盖 *.基础域名，ACME HTTP-01 不支持泛域名。"
       },
       {
         "type": "text",
@@ -65,7 +79,7 @@
         "field": "domain_aliases",
         "label": "别名域名（可选，逗号分隔）",
         "initValue": "",
-        "helpText": "用于多域名 Host 规则，例如旧域名或备用域名。"
+        "helpText": "逗号分隔；写入飞牛主页 Host 规则（Host(a) || Host(b)）并在总览显示。"
       },
       {
         "type": "text",

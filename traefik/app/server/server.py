@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Traefik fnOS 统一网关控制服务（Python 3 标准库，零外部依赖）。
+"""Traefik fnOS 统一网关控制服务 v2.1（Python 3 标准库）。
 
 监听 TRIM_APPDEST/app.sock，由 fnOS 统一网关代理 /app/traefik。
-网关已完成登录校验；本服务要求 X-Trim-Userid，写接口要求 X-Trim-Isadmin=true。
+网关已完成登录校验；要求 X-Trim-Userid，写接口要求 X-Trim-Isadmin=true。
 """
 import json
 import os
@@ -22,26 +22,21 @@ CMD_DIR = Path("/app/cmd") if (Path("/app/cmd") / "generate_config.py").is_file(
 SOCKET_PATH = APPDEST / "app.sock"
 PREFIX = "/app/traefik"
 DOCKER_SOCK = "/var/run/docker.sock"
+APP_CENTER_ROOT = Path("/host/appcenter")
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 BT = chr(96)
 
 sys.path.insert(0, str(CMD_DIR))
-try:
-    import generate_config as gen
-    import reference_importer as importer
-except ImportError as e:
-    print("server: 无法导入生成器: %s" % e, file=sys.stderr)
-    sys.exit(1)
+import generate_config as gen
+import reference_importer as importer
 
 
-def unix_get(sock_path, path, timeout=3):
-    """通过 Unix Socket 发 GET（docker.sock 只读）。"""
+def unix_get(sock_path, path, timeout=4):
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
         s.connect(sock_path)
-        # HTTP/1.0 让 Docker daemon 返回非 chunked 响应；同时兼容 chunked 解码
         s.sendall(("GET " + path + " HTTP/1.0\r\nHost: localhost\r\n\r\n").encode())
         buf = b""
         while True:
@@ -71,7 +66,6 @@ def unix_get(sock_path, path, timeout=3):
 
 
 def http_get(url, timeout=3):
-    """通过容器网络访问 Traefik 内部 API（http://traefik:8080）。"""
     from urllib.request import urlopen
     try:
         with urlopen(url, timeout=timeout) as r:
@@ -103,44 +97,133 @@ def fnos_snapshot():
     for c in certs if isinstance(certs, list) else []:
         if isinstance(c, dict):
             inv.append({
-                "domain": c.get("domain", ""),
-                "san": c.get("san", []),
+                "domain": c.get("domain", ""), "san": c.get("san", []),
                 "fullchain": c.get("fullchain") or c.get("certificate") or "",
                 "privateKey": c.get("privateKey") or "",
-                "used": bool(c.get("used")),
-                "validFrom": c.get("validFrom"),
-                "validTo": c.get("validTo"),
+                "used": bool(c.get("used")), "validFrom": c.get("validFrom"), "validTo": c.get("validTo"),
             })
     hosts = [{"host": g.get("host", ""), "cert": g.get("cert", "")} for g in gw if isinstance(g, dict)] if isinstance(gw, list) else []
     return {
         "http_port": (setting.get("schema", {}).get("http") or {}).get("port"),
         "https_port": (setting.get("schema", {}).get("https") or {}).get("port"),
-        "force_https": setting.get("force_https", False),
-        "redirect": setting.get("redirect", False),
+        "force_https": setting.get("force_https", False), "redirect": setting.get("redirect", False),
         "firewall_ports": sorted(set(int(p) for p in ports if str(p).isdigit())),
-        "cert_inventory": inv,
-        "gateway_hosts": hosts,
+        "cert_inventory": inv, "gateway_hosts": hosts,
     }
 
 
-def docker_discovery():
-    code, body = unix_get(DOCKER_SOCK, "/containers/json")
+def containers():
+    code, body = unix_get(DOCKER_SOCK, "/containers/json?all=0")
     if code != 200:
-        return {"ok": False, "error": "docker.sock 不可读 (%s)" % code, "containers": []}
+        return None
+    return json.loads(body)
+
+
+def route_by_meta(state, source, key, value):
+    for r in state.get("routes", []):
+        if r.get("source") == source and (r.get("meta") or {}).get(key) == value:
+            return r
+    return None
+
+
+def recommended_target(c, port):
+    nets = (c.get("NetworkSettings") or {}).get("Networks") or {}
+    if "trim-default" in nets:
+        return "http://" + (c.get("Names") or [""])[0].lstrip("/") + ":" + str(port)
+    return "http://host.docker.internal:" + str(port)
+
+
+def docker_discovery(state):
+    cs = containers()
+    if cs is None:
+        return {"ok": False, "error": "docker.sock 不可读", "containers": []}
     out = []
-    for c in json.loads(body):
+    for c in cs:
         labels = c.get("Labels") or {}
         cname = (c.get("Names") or [""])[0].lstrip("/")
+        nets = list((c.get("NetworkSettings") or {}).get("Networks") or {})
+        ports = []
+        for p in c.get("Ports") or []:
+            if p.get("Type") == "tcp":
+                ports.append({"private": p.get("PrivatePort"), "public": p.get("PublicPort"), "ip": p.get("IP")})
+        default_port = next((p["public"] or p["private"] for p in ports if p.get("public")), None)
+        route = route_by_meta(state, "docker", "container", cname)
         out.append({
-            "name": cname,
-            "image": c.get("Image", ""),
-            "state": c.get("State", ""),
-            "networks": list((c.get("NetworkSettings") or {}).get("Networks") or {}),
+            "name": cname, "image": c.get("Image", ""), "state": c.get("State", ""),
+            "networks": nets, "ports": ports,
             "traefik_enable": labels.get("traefik.enable", ""),
-            "traefik_rule": labels.get("traefik.http.routers.%s.rule" % cname, labels.get("traefik.http.routers.default.rule", "")),
-            "ports": c.get("Ports") or [],
+            "traefik_rule": labels.get("traefik.http.routers.%s.rule" % cname, ""),
+            "recommended_target": recommended_target(c, default_port) if default_port else "",
+            "proxy_route": route,
         })
     return {"ok": True, "containers": out}
+
+
+def installed_apps(state):
+    """从 /host/appcenter/*/ui/config + manifest + docker.sock 枚举已安装应用。"""
+    cs = containers() or []
+    by_name = {(c.get("Names") or [""])[0].lstrip("/"): c for c in cs}
+    compose_port_re = re.compile(r"^\s*-\s*[\"']?(?:\d+:)?(\d{2,5}):\d{2,5}")
+    apps = []
+    if not APP_CENTER_ROOT.is_dir():
+        return {"ok": False, "error": "未挂载 /host/appcenter", "apps": []}
+    for d in sorted(APP_CENTER_ROOT.iterdir()):
+        if not d.is_dir() or d.name == "traefik":
+            continue
+        cfg = load_json(d / "ui" / "config", {}) or {}
+        entries = cfg.get(".url") or {}
+        if not entries:
+            continue
+        manifest = {}
+        mtext = ""
+        try:
+            mtext = (d / "manifest").read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            pass
+        for line in mtext.splitlines():
+            if "=" in line and not line.strip().startswith("#"):
+                k, _, v = line.partition("=")
+                manifest[k.strip()] = v.strip().strip('"')
+        for entry_id, item in entries.items():
+            if not isinstance(item, dict) or item.get("noDisplay"):
+                continue
+            port = str(item.get("port") or "")
+            if not port.isdigit():
+                # 从 compose ports 或 docker.sock 补齐模板端口变量
+                cfile = d / "docker" / "docker-compose.yaml"
+                if not cfile.exists():
+                    cfile = d / "docker" / "docker-compose.yml"
+                if cfile.exists():
+                    try:
+                        for line in cfile.read_text(encoding="utf-8", errors="ignore").splitlines():
+                            m = compose_port_re.match(line)
+                            if m:
+                                port = m.group(1)
+                                break
+                    except OSError:
+                        pass
+                if not port.isdigit():
+                    for cname, c in by_name.items():
+                        if cname.startswith(d.name) or (c.get("Labels") or {}).get("com.docker.compose.project") == d.name:
+                            for p in c.get("Ports") or []:
+                                if p.get("PublicPort"):
+                                    port = str(p["PublicPort"])
+                                    break
+                            if port.isdigit():
+                                break
+            cinfo = by_name.get(d.name) or next((c for n, c in by_name.items() if n.startswith(d.name)), None)
+            route = route_by_meta(state, "appcenter", "app_id", entry_id)
+            apps.append({
+                "app_id": entry_id, "app_dir": d.name,
+                "title": item.get("title") or manifest.get("display_name") or d.name,
+                "desc": item.get("desc", ""), "protocol": item.get("protocol", "http"),
+                "port": port, "url": item.get("url", "/"), "gatewayPrefix": item.get("gatewayPrefix", ""),
+                "allUsers": item.get("allUsers", False),
+                "container": ((cinfo.get("Names") or [""])[0].lstrip("/")) if cinfo else "",
+                "networks": list((cinfo.get("NetworkSettings") or {}).get("Networks") or {}) if cinfo else [],
+                "proxy_route": route,
+            })
+    return {"ok": True, "apps": apps}
 
 
 def traefik_rawdata():
@@ -174,11 +257,41 @@ def cert_info():
     return rows
 
 
+def proxies_summary(state, fnos, raw):
+    out = []
+    if gen.as_bool(state.get("fnos_proxy_enabled"), True):
+        out.append({
+            "id": "fnos", "source": "fnos", "name": "fnos-system", "enabled": True,
+            "domains": gen.fnos_domains(state), "path_prefix": "",
+            "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
+            "middlewares": ["secure-headers@file"], "priority": 1,
+            "active": any(r.startswith("fnos-system-https@") for r in raw.get("routers", [])),
+        })
+    if gen.as_bool(state.get("wizard_wildcard")):
+        out.append({
+            "id": "wildcard", "source": "wildcard", "name": "wildcard-catchall", "enabled": True,
+            "domains": ["*." + str(state.get("wizard_base_domain", ""))], "path_prefix": "",
+            "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
+            "middlewares": ["secure-headers@file"], "priority": 1,
+            "active": any(r.startswith("wildcard-catchall@") for r in raw.get("routers", [])),
+        })
+    for r in state.get("routes", []):
+        active_name = r["name"] + ("@tcp" if r.get("source") == "tcp" else "@file")
+        out.append({
+            "id": r.get("id", r["name"]), "source": r.get("source"), "name": r["name"],
+            "enabled": r.get("enabled") is not False, "domains": r.get("domains", []),
+            "subdomain": r.get("subdomain", ""), "path_prefix": r.get("path_prefix", ""),
+            "target": r.get("target", ""), "middlewares": r.get("middlewares", []),
+            "priority": r.get("priority", 10), "active": active_name in raw.get("routers", []),
+        })
+    return out
+
+
 def alerts(state, fnos, raw, disc):
     out = []
     hp, sp = str(state.get("http_port", "")), str(state.get("https_port", ""))
     if hp == sp:
-        out.append({"level": "error", "text": "HTTP 与 HTTPS 入口端口相同"})
+        out.append({"level": "error", "text": "HTTP 与 HTTPS 入口端口不能相同"})
     for port in (hp, sp):
         if port in (str(fnos.get("http_port")), str(fnos.get("https_port"))):
             out.append({"level": "error", "text": "Traefik 入口端口 %s 与飞牛主入口端口冲突" % port})
@@ -189,15 +302,17 @@ def alerts(state, fnos, raw, disc):
     if state.get("wizard_tls_mode") == "fnos" and str(state.get("wizard_cert_host_dir", "")).rstrip("/") != "/usr/trim/var/trim_connect/ssls":
         if str(state.get("fnos_cert_fullchain", "")).startswith("/usr/trim/var/trim_connect/ssls/"):
             out.append({"level": "warn", "text": "证书中心挂载目录与权威证书路径不一致，请检查 wizard_cert_host_dir"})
+    if gen.as_bool(state.get("wizard_wildcard")) and state.get("wizard_tls_mode") == "fnos":
+        inv = fnos.get("cert_inventory") or []
+        used = next((c for c in inv if c.get("used")), inv[0] if inv else {})
+        san = " ".join(used.get("san") or [])
+        base = state.get("wizard_base_domain", "")
+        if base and ("*." + base) not in san and base not in san:
+            out.append({"level": "warn", "text": "当前飞牛证书 SAN 未覆盖 *." + base + "，泛域名 HTTPS 可能不受信任"})
     if not raw.get("ok"):
         out.append({"level": "warn", "text": "Traefik 管理 API 暂不可用（容器可能未就绪）"})
     if not disc.get("ok"):
         out.append({"level": "warn", "text": "Docker 服务发现不可用"})
-    elif not any("trim-default" in c.get("networks", []) for c in disc.get("containers", [])):
-        out.append({"level": "info", "text": "trim-default 网络暂无其他容器（Traefik 自身加入后才会出现）"})
-    for r in state.get("tcp_routes", []):
-        if r.get("sni") and ("Host(" + BT + r["sni"] + BT + ")") in str(state.get("routes", [])):
-            out.append({"level": "warn", "text": "TCP 透传 SNI %s 与同域 HTTP 路由冲突" % r["sni"]})
     return out
 
 
@@ -214,9 +329,7 @@ def regenerate(state):
 
 
 def appcenter_map(domain, port, path, url, mode):
-    """把飞牛 App Center 的访问端口/路径/自定义 URL 映射为 Traefik 规则与建议 URL。"""
-    host = ""
-    prefix = ""
+    host, prefix = "", ""
     if url:
         try:
             u = urllib.parse.urlparse(url if "://" in url else "https://" + url)
@@ -233,8 +346,7 @@ def appcenter_map(domain, port, path, url, mode):
     name = re.sub(r"[^a-zA-Z0-9_-]", "-", (prefix or host).strip("/")).lower() or "app"
     if mode == "subdomain":
         sub = name + "." + domain if domain else name
-        rule_host = [sub]
-        suggested = "https://" + sub
+        rule_host, suggested = [sub], "https://" + sub
     else:
         rule_host = [host] if host else ([domain] if domain else [])
         suggested = "https://" + (host or domain) + prefix
@@ -242,19 +354,18 @@ def appcenter_map(domain, port, path, url, mode):
         "mode": mode, "name": name, "domains": rule_host,
         "path_prefix": prefix if mode != "subdomain" else "",
         "strip_prefix": bool(prefix) and mode != "subdomain",
-        "target": target,
-        "appcenter_custom_url": suggested,
+        "target": target, "appcenter_custom_url": suggested,
         "label": ("Host(" + BT + rule_host[0] + BT + ")" + (" && PathPrefix(" + BT + prefix + BT + ")" if prefix and mode != "subdomain" else "")) if rule_host else "",
     }
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "TraefikFnosUI/2.0"
+    server_version = "TraefikFnosUI/2.1"
 
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
+    def _send(self, code, body, ctype="application/json; charset=utf-8"):
         if isinstance(body, (dict, list)):
             body = json.dumps(body, ensure_ascii=False).encode("utf-8")
         elif isinstance(body, str):
@@ -263,8 +374,6 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        for k, v in (extra or {}).items():
-            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
@@ -310,7 +419,6 @@ class Handler(BaseHTTPRequestHandler):
                 ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8", ".json": "application/json; charset=utf-8",
                 ".png": "image/png", ".svg": "image/svg+xml",
-                # 第三方 SDK 压缩产物按二进制资产存放，避免源码启发式扫描误报
                 ".bin": "text/javascript; charset=utf-8",
             }.get(fp.suffix.lower(), "application/octet-stream")
             return self._send(200, fp.read_bytes(), ctype)
@@ -321,16 +429,18 @@ class Handler(BaseHTTPRequestHandler):
         state = gen.load_state(DATA)
         if rest == "/api/session":
             return self._send(200, {"isAdmin": bool(ctx["uid"] and ctx["isAdmin"] and not read_only),
-                                    "username": ctx["username"], "readOnly": read_only,
-                                    "hasUid": bool(ctx["uid"])})
+                                    "username": ctx["username"], "readOnly": read_only, "hasUid": bool(ctx["uid"])})
         if rest == "/api/overview":
             fnos = fnos_snapshot()
             raw = traefik_rawdata()
-            disc = docker_discovery()
+            disc = docker_discovery(state)
             return self._send(200, {
                 "state": state, "fnos": fnos, "traefik": raw, "docker": disc,
                 "certs": cert_info(), "alerts": alerts(state, fnos, raw, disc),
-                "dashboardUrl": ("https://traefik." + state["wizard_domain"] + "/dashboard") if state.get("wizard_domain") else "",
+                "proxies": proxies_summary(state, fnos, raw),
+                "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
+                           "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
+                "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + "/dashboard") if state.get("wizard_base_domain") else "",
             })
         if rest == "/api/config":
             ok, msg = self._require_admin(ctx, read_only)
@@ -343,7 +453,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"local": cert_info(), "fnos": fnos_snapshot()["cert_inventory"],
                                     "certHostDir": state.get("wizard_cert_host_dir", "")})
         if rest == "/api/discovery/docker":
-            return self._send(200, docker_discovery())
+            return self._send(200, docker_discovery(state))
+        if rest == "/api/apps/installed":
+            return self._send(200, installed_apps(state))
         if rest == "/api/traefik":
             return self._send(200, traefik_rawdata())
         if rest == "/api/logs":
@@ -354,9 +466,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, {"lines": tail})
         if rest == "/api/appcenter/map":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            return self._send(200, appcenter_map(state.get("wizard_domain", ""),
+            return self._send(200, appcenter_map(state.get("wizard_base_domain", ""),
                                                 q.get("port", [""])[0], q.get("path", [""])[0],
-                                                q.get("url", [""])[0], q.get("mode", ["path"])[0]))
+                                                q.get("url", [""])[0], q.get("mode", ["subdomain"])[0]))
         return self._send(404, {"error": "Not Found"})
 
     def do_POST(self):
@@ -370,35 +482,46 @@ class Handler(BaseHTTPRequestHandler):
             body = self._json_body()
             state = gen.load_state(DATA)
             if rest == "/api/config":
-                list_keys = ("routes", "tcp_routes", "redirects", "basic_auth_users", "domain_aliases", "trusted_ips", "tls_curves", "cors_origins")
+                list_keys = ("routes", "tcp_routes", "redirects", "basic_auth_users", "domain_aliases", "trusted_ips", "tls_curves", "cors_origins", "middleware_profiles")
                 for k, v in body.items():
                     if k in list_keys and not isinstance(v, list):
                         raise ValueError("字段 %s 必须是数组" % k)
                     state[k] = v
                 return self._send(200, regenerate(state))
             if rest == "/api/routes":
-                item = body.get("route") or {}
+                item = dict(body.get("route") or {})
                 if not NAME_RE.fullmatch(str(item.get("name", ""))):
                     raise ValueError("非法路由名")
-                item.setdefault("id", "r-" + item["name"])
+                item.setdefault("id", item["source"] + "-" + item["name"] if item.get("source") else "r-" + item["name"])
+                item.setdefault("enabled", True)
+                item.setdefault("middlewares", [])
                 state["routes"] = [r for r in state["routes"] if r.get("id") != item["id"] and r.get("name") != item["name"]]
                 state["routes"].append(item)
                 return self._send(200, regenerate(state))
+            if rest == "/api/routes/toggle":
+                rid = str(body.get("id", ""))
+                for r in state["routes"]:
+                    if r.get("id") == rid:
+                        r["enabled"] = bool(body.get("enabled"))
+                        return self._send(200, regenerate(state))
+                raise ValueError("路由不存在: " + rid)
             if rest == "/api/routes/delete":
                 rid = str(body.get("id", ""))
                 state["routes"] = [r for r in state["routes"] if r.get("id") != rid]
                 return self._send(200, regenerate(state))
-            if rest == "/api/tcp/routes":
-                item = body.get("route") or {}
-                if not NAME_RE.fullmatch(str(item.get("name", ""))):
-                    raise ValueError("非法 TCP 路由名")
-                item.setdefault("id", "t-" + item["name"])
-                state["tcp_routes"] = [r for r in state["tcp_routes"] if r.get("id") != item["id"] and r.get("name") != item["name"]]
-                state["tcp_routes"].append(item)
+            if rest == "/api/middlewares":
+                item = dict(body.get("profile") or {})
+                if not NAME_RE.fullmatch(str(item.get("name", ""))) or item.get("type") not in ("headers", "stripPrefix", "fixHost", "redirectRegex"):
+                    raise ValueError("非法中间件预设")
+                pname = item["name"]
+                state["middleware_profiles"] = [p for p in state["middleware_profiles"] if p.get("name") != pname]
+                state["middleware_profiles"].append(item)
                 return self._send(200, regenerate(state))
-            if rest == "/api/tcp/routes/delete":
-                rid = str(body.get("id", ""))
-                state["tcp_routes"] = [r for r in state["tcp_routes"] if r.get("id") != rid]
+            if rest == "/api/middlewares/delete":
+                pname = str(body.get("name", ""))
+                state["middleware_profiles"] = [p for p in state["middleware_profiles"] if p.get("name") != pname]
+                for r in state["routes"]:
+                    r["middlewares"] = [m for m in (r.get("middlewares") or []) if m.replace("@file", "") != pname]
                 return self._send(200, regenerate(state))
             if rest == "/api/certs":
                 cf, kf = str(body.get("certFile", "")), str(body.get("keyFile", ""))
@@ -446,10 +569,10 @@ class Handler(BaseHTTPRequestHandler):
                         if r["name"] not in existing:
                             state["routes"].append(r)
                             existing.add(r["name"])
-                    texisting = {r["name"] for r in state["tcp_routes"]}
                     for r in preview["tcp_routes"]:
-                        if r["name"] not in texisting:
-                            state["tcp_routes"].append(r)
+                        if r["name"] not in existing:
+                            state["routes"].append(r)
+                            existing.add(r["name"])
                     state["redirects"] += preview["redirects"]
                     for u in preview["basic_auth_users"]:
                         if not any(x["user"] == u["user"] for x in state["basic_auth_users"]):

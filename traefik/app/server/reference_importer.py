@@ -162,6 +162,8 @@ def convert(text):
         result["routes"].append({
             "id": "imp-" + name_clean,
             "name": name_clean,
+            "source": "custom",
+            "enabled": True,
             "domains": domains,
             "path_prefix": prefixes[0] if prefixes else "",
             "strip_prefix": False,
@@ -194,8 +196,11 @@ def convert(text):
         result["tcp_routes"].append({
             "id": "imp-tcp-" + name,
             "name": re.sub(r"[^a-zA-Z0-9_-]", "-", name).lower(),
+            "source": "tcp",
+            "enabled": True,
             "sni": m.group(1),
             "address": addr,
+            "target": ("https://" if "443" in addr.split(":")[-1] else "http://") + addr,
             "entrypoints": r.get("entryPoints") or ["websecure"],
             "passthrough": bool(((r.get("tls") or {}).get("passthrough"))) if isinstance(r.get("tls"), dict) else True,
         })

@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""Traefik fnOS 统一配置生成器（Python 3 标准库，零外部依赖）。
+"""Traefik fnOS 统一配置生成器 v2.1（Python 3 标准库，零外部依赖）。
 
-唯一真相：DATA/state.json。被 cmd/config_callback 与 traefik-ui 共同调用：
-  1) 校验输入；2) 备份旧生成文件；3) 原子写 DATA/dynamic/zz-generated-*.yml；
-  4) 同步静态 traefik.yaml 的 ACME CA 地址与 trustedIPs。
+唯一真相：DATA/state.json。由 cmd/config_callback 与 traefik-ui 共同调用：
+  校验 -> 备份 -> 原子写 DATA/dynamic/zz-generated-*.yml -> 同步静态 traefik.yaml。
 """
 import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -18,6 +18,7 @@ DOMAIN_RE = re.compile(r"^(?:\*\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$")
 FILE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 URL_RE = re.compile(r"^https?://[A-Za-z0-9._\[\]-]+(?::\d{1,5})?(?:/[^\s\"'<>\\]*)?$")
 ADDR_RE = re.compile(r"^[A-Za-z0-9._\[\]-]+:\d{1,5}$")
+SOURCES = ("appcenter", "docker", "custom", "tcp")
 DEFAULT_CURVES = [
     "X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024",
     "MLKEM1024", "X25519", "secp256r1", "secp384r1",
@@ -26,6 +27,7 @@ DEFAULT_TRUSTED = [
     "127.0.0.1/32", "::1/128", "10.0.0.0/8", "172.16.0.0/12",
     "172.18.0.0/16", "172.19.0.0/16", "192.168.0.0/16", "fd00::/8", "fe80::/10",
 ]
+BT = chr(96)
 
 
 def die(msg):
@@ -33,7 +35,6 @@ def die(msg):
 
 
 def q(v):
-    """YAML 双引号安全转义。"""
     return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "").replace("\r", "") + '"'
 
 
@@ -71,17 +72,15 @@ def check_target(v):
     return s
 
 
-def normalize_target_for_traefik(url):
-    """Traefik loadBalancer.servers 需要 url 字段（不带 scheme 时补 http://）。"""
-    return check_target(url)
-
-
 def wizard_defaults():
     return {
         "http_port": os.environ.get("http_port", "80"),
         "https_port": os.environ.get("https_port", "443"),
         "wizard_domain": os.environ.get("wizard_domain", ""),
+        "wizard_base_domain": "",
+        "wizard_fnos_host": "",
         "domain_aliases": [],
+        "wizard_wildcard": "false",
         "wizard_tz": os.environ.get("wizard_tz", os.environ.get("TRIM_SYS_TIMEZONE", "Asia/Shanghai")),
         "wizard_tls_mode": os.environ.get("wizard_tls_mode", "selfsigned"),
         "wizard_cert_file": os.environ.get("wizard_cert_file", "fullchain.pem"),
@@ -106,10 +105,57 @@ def wizard_defaults():
         "waf_enabled": False,
         "xff_fix_enabled": False,
         "basic_auth_users": [],
-        "routes": [],
-        "tcp_routes": [],
+        "middleware_profiles": [],
         "redirects": [],
+        "routes": [],
     }
+
+
+def migrate_state(s):
+    """兼容旧 state：域名拆分、旧 routes/tcp_routes 合并为统一 routes。"""
+    old_domain = str(s.get("wizard_domain") or "").strip()
+    base = str(s.get("wizard_base_domain") or "").strip()
+    fnos_host = str(s.get("wizard_fnos_host") or "").strip()
+    if not base and old_domain:
+        parts = old_domain.split(".")
+        base = ".".join(parts[-2:]) if len(parts) >= 2 else old_domain
+    if not fnos_host:
+        fnos_host = old_domain if old_domain.startswith("fn.") else ("fn." + base if base else "")
+    if base:
+        s["wizard_base_domain"] = base
+        s["wizard_domain"] = base          # 兼容字段统一为基础域名
+    if fnos_host:
+        s["wizard_fnos_host"] = fnos_host
+    if isinstance(s.get("domain_aliases"), str):
+        s["domain_aliases"] = [x.strip() for x in s["domain_aliases"].split(",") if x.strip()]
+    if "tcp_routes" in s:
+        for r in s.pop("tcp_routes") or []:
+            addr = str(r.get("address") or "")
+            if ":" in addr:
+                addr = ("https://" if "443" in addr.split(":")[-1] else "http://") + addr
+            s["routes"].append({
+                "id": "tcp-" + str(r.get("name", "tcp")), "name": r.get("name", "tcp"),
+                "source": "tcp", "enabled": True, "subdomain": "",
+                "domains": [r.get("sni") or fnos_host], "path_prefix": "", "strip_prefix": False,
+                "target": addr, "entrypoints": r.get("entrypoints") or ["websecure"],
+                "tls": True, "passthrough": True, "priority": 100,
+                "middlewares": [], "servers_transport": "",
+            })
+    if "custom_routes" in s:
+        for r in s.pop("custom_routes") or []:
+            r.setdefault("source", "custom")
+            r.setdefault("enabled", True)
+            s["routes"].append(r)
+    for r in s["routes"]:
+        r.setdefault("source", "custom")
+        r.setdefault("enabled", True)
+        r.setdefault("middlewares", [])
+        r.setdefault("entrypoints", ["websecure"])
+        r.setdefault("priority", 10)
+        if r.get("source") == "tcp":
+            r["domains"] = [fnos_host]      # HostSNI 与飞牛主页一致
+    s.setdefault("middleware_profiles", [])
+    return s
 
 
 def load_state(data_dir):
@@ -122,8 +168,8 @@ def load_state(data_dir):
             die("state.json 必须是对象")
         defaults = wizard_defaults()
         defaults.update(state)
-        return defaults
-    state = wizard_defaults()
+        return migrate_state(defaults)
+    state = migrate_state(wizard_defaults())
     save_state(data_dir, state)
     return state
 
@@ -144,8 +190,13 @@ def validate_state(s):
     check_port(s["fnos_https_port"], "fnos_https_port")
     if s["http_port"] == s["https_port"]:
         die("HTTP 与 HTTPS 入口端口不能相同")
-    if s["wizard_domain"]:
-        check_domain(s["wizard_domain"], "wizard_domain")
+    base = s.get("wizard_base_domain", "")
+    fnos_host = s.get("wizard_fnos_host", "")
+    if not base:
+        die("请填写基础域名（如 230126.best）")
+    check_domain(base, "wizard_base_domain")
+    if fnos_host:
+        check_domain(fnos_host, "wizard_fnos_host")
     if not isinstance(s["domain_aliases"], list):
         die("domain_aliases 必须是数组")
     for d in s["domain_aliases"]:
@@ -157,8 +208,10 @@ def validate_state(s):
     for k in ("wizard_cert_file", "wizard_key_file"):
         if not FILE_RE.fullmatch(str(s[k])):
             die("非法证书文件名 %s=%r" % (k, s[k]))
-    if s["wizard_tls_mode"] == "custom" and (s["wizard_cert_file"] == s["wizard_key_file"]):
+    if s["wizard_tls_mode"] == "custom" and s["wizard_cert_file"] == s["wizard_key_file"]:
         die("证书与私钥文件名不能相同")
+    if as_bool(s["wizard_wildcard"]) and s["wizard_tls_mode"] == "acme":
+        die("ACME HTTP-01 不支持泛域名证书，请改用飞牛证书中心或自有泛域名证书")
     for row in s["trusted_ips"]:
         if not re.fullmatch(r"[0-9a-fA-F.:/]+", str(row)):
             die("非法 trustedIPs 项 %r" % row)
@@ -169,16 +222,34 @@ def validate_state(s):
             die("非法曲线名 %r" % c)
     for u in s["basic_auth_users"]:
         h = str(u.get("hash", ""))
-        if not NAME_RE.fullmatch(str(u.get("user", ""))) or not (h == "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT" or re.fullmatch(r"\$apr1\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+|\$2[aby]\$\d{2}\$[./A-Za-z0-9]+", h)):
+        if not NAME_RE.fullmatch(str(u.get("user", ""))) or not (
+            h == "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"
+            or re.fullmatch(r"\$apr1\$[./A-Za-z0-9]+\$[./A-Za-z0-9]+|\$2[aby]\$\d{2}\$[./A-Za-z0-9]+", h)
+        ):
             die("非法 basic_auth 用户项")
+    profile_names = set()
+    for p in s["middleware_profiles"]:
+        n = str(p.get("name", ""))
+        if not NAME_RE.fullmatch(n) or n in profile_names:
+            die("非法或重复中间件名 %r" % n)
+        profile_names.add(n)
+        if p.get("type") not in ("headers", "stripPrefix", "fixHost", "redirectRegex"):
+            die("非法中间件类型 %r" % p.get("type"))
     seen = set()
     for r in s["routes"]:
+        if r.get("source") not in SOURCES:
+            die("非法路由来源 %r" % r.get("source"))
         name = str(r.get("name", ""))
-        if not NAME_RE.fullmatch(name):
-            die("非法路由名 %r" % name)
-        if name in seen:
-            die("重复路由名 %r" % name)
+        if not NAME_RE.fullmatch(name) or name in seen:
+            die("非法或重复路由名 %r" % name)
         seen.add(name)
+        if r.get("enabled") is False:
+            continue
+        if r.get("source") == "tcp":
+            check_domain(r.get("domains", [fnos_host])[0] if r.get("domains") else fnos_host, "tcp.sni")
+            if not ADDR_RE.fullmatch(str(r.get("target", "")).replace("http://", "").replace("https://", "")):
+                die("非法 TCP target %r" % r.get("target"))
+            continue
         check_target(r.get("target", ""))
         domains = r.get("domains") or []
         if not isinstance(domains, list) or not domains:
@@ -188,36 +259,32 @@ def validate_state(s):
         prefix = str(r.get("path_prefix", ""))
         if prefix and not re.fullmatch(r"/[A-Za-z0-9._~%/-]*", prefix):
             die("非法 path_prefix %r" % prefix)
-        if str(r.get("priority", "10")) != "" and not re.fullmatch(r"\d{1,4}", str(r.get("priority", "10"))):
+        if not re.fullmatch(r"\d{1,4}", str(r.get("priority", 10))):
             die("非法 priority")
-    for r in s["tcp_routes"]:
-        name = str(r.get("name", ""))
-        if not NAME_RE.fullmatch(name) or name in seen:
-            die("非法或重复 TCP 路由名 %r" % name)
-        seen.add(name)
-        check_domain(r.get("sni", ""), "tcp.sni")
-        if not ADDR_RE.fullmatch(str(r.get("address", ""))):
-            die("非法 TCP address %r" % r.get("address"))
+        if r.get("servers_transport", "") not in ("", "insecure-skip", "fnos-skip-tls"):
+            die("非法 servers_transport %r" % r.get("servers_transport"))
+        for m in (r.get("middlewares") or []):
+            mn = str(m).replace("@file", "")
+            if not NAME_RE.fullmatch(mn):
+                die("非法中间件引用 %r" % m)
+            if mn not in profile_names and mn not in ("secure-headers", "basic-auth", "dash-auth", "redirect-to-https", "xff2realip", "my-waf"):
+                die("路由 %s 引用了不存在的中间件 %s" % (name, mn))
 
 
 def host_rule(domains, path_prefix=""):
-    parts = ["Host(" + chr(96) + d + chr(96) + ")" for d in domains]
+    parts = ["Host(" + BT + d + BT + ")" for d in domains]
     rule = " || ".join(parts)
     if path_prefix:
-        rule += " && PathPrefix(" + chr(96) + path_prefix + chr(96) + ")"
+        rule += " && PathPrefix(" + BT + path_prefix + BT + ")"
     return rule
 
 
 def route_tls(s, indent="      "):
-    if s["wizard_tls_mode"] == "acme" and s["wizard_domain"]:
-        reg = ".".join(s["wizard_domain"].split(".")[-2:])
+    if s["wizard_tls_mode"] == "acme" and s["wizard_base_domain"]:
         return [
-            indent + "tls:",
-            indent + "  certResolver: letsencrypt",
-            indent + "  domains:",
-            indent + '    - main: ' + q(s["wizard_domain"]),
-            indent + "      sans:",
-            indent + "        - " + q("*." + reg),
+            indent + "tls:", indent + "  certResolver: letsencrypt",
+            indent + "  domains:", indent + "    - main: " + q(s["wizard_base_domain"]),
+            indent + "      sans:", indent + "        - " + q("*." + s["wizard_base_domain"]),
         ]
     return [indent + "tls: {}"]
 
@@ -237,25 +304,26 @@ def backup_generated(dynamic_dir):
     bak.mkdir(parents=True, exist_ok=True)
     for p in files:
         shutil.copy2(p, bak / p.name)
-    # 仅保留最近 5 份备份
     all_bak = sorted((dynamic_dir.parent / "backups").iterdir())
     for old in all_bak[:-5]:
         shutil.rmtree(old, ignore_errors=True) if old.is_dir() else old.unlink(missing_ok=True)
 
 
+def fnos_domains(s):
+    domains = [s["wizard_fnos_host"]] if s.get("wizard_fnos_host") else []
+    domains += [d for d in s["domain_aliases"] if d not in domains]
+    return domains
+
+
 def gen_fnos(s):
     if not as_bool(s["fnos_proxy_enabled"], True):
         return []
-    domains = [s["wizard_domain"]] if s["wizard_domain"] else []
-    domains += [d for d in s["domain_aliases"] if d not in domains]
-    lines = ["# 飞牛(FnOS) 系统主页反代 —— 由统一生成器产出"]
-    lines += ["http:", "  routers:"]
+    domains = fnos_domains(s)
+    lines = ["# 飞牛(FnOS) 系统主页反代 —— 由统一生成器产出", "http:", "  routers:"]
     for proto, ep, port in (("http", "web", s["fnos_http_port"]), ("https", "websecure", s["fnos_https_port"])):
         lines += ["    fnos-system-" + proto + ":", "      entryPoints: [" + ep + "]"]
         if domains:
             lines += ["      rule: " + q(host_rule(domains))]
-        else:
-            lines += ["      # 未配置域名时作为兜底网关（请尽快在设置中填写基础域名）"]
         lines += ["      service: fnos-system-" + proto, "      middlewares:", "        - secure-headers@file"]
         if proto == "https":
             lines += route_tls(s)
@@ -264,22 +332,32 @@ def gen_fnos(s):
     lines += ["    fnos-system-http:", "      loadBalancer:", "        servers:",
               "          - url: " + q("http://host.docker.internal:" + s["fnos_http_port"]),
               "        passHostHeader: true", ""]
-    lines += ["    fnos-system-https:", "      loadBalancer:",
-              "        serversTransport: fnos-skip-tls", "        servers:",
-              "          - url: " + q("https://host.docker.internal:" + s["fnos_https_port"]),
+    lines += ["    fnos-system-https:", "      loadBalancer:", "        serversTransport: fnos-skip-tls",
+              "        servers:", "          - url: " + q("https://host.docker.internal:" + s["fnos_https_port"]),
               "        passHostHeader: true", ""]
-    lines += ["  serversTransports:", "    fnos-skip-tls:",
-              "      insecureSkipVerify: true", "      minVersion: " + s["tls_min_version"],
-              "      curvePreferences:"]
+    lines += ["  serversTransports:", "    fnos-skip-tls:", "      insecureSkipVerify: true",
+              "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
     lines += ["        - " + c for c in s["tls_curves"]]
     return lines
 
 
-def gen_redirect(s, dynamic_dir):
-    lines = ["# HTTP -> HTTPS 与别名域名跳转 —— 由统一生成器产出", "http:"]
+def gen_wildcard(s):
+    if not as_bool(s["wizard_wildcard"]) or not s["wizard_base_domain"]:
+        return []
+    base = re.escape(s["wizard_base_domain"])
+    rule = "HostRegexp(" + BT + "{sub:[a-z0-9-]+}." + base + BT + ") || Host(" + BT + s["wizard_base_domain"] + BT + ")"
+    return [
+        "# 泛域名兜底路由 —— 由统一生成器产出", "http:", "  routers:", "    wildcard-catchall:",
+        "      entryPoints: [websecure]", "      rule: " + q(rule),
+        "      service: fnos-system-https", "      middlewares:", "        - secure-headers@file",
+    ] + route_tls(s) + ["      priority: 1"]
+
+
+def gen_redirect(s):
+    lines = ["# HTTP -> HTTPS 与别名跳转 —— 由统一生成器产出", "http:"]
     if as_bool(s["wizard_https_only"], True):
         lines += ["  routers:", "    http-to-https:",
-                  "      entryPoints: [web]", "      rule: " + q("HostRegexp(" + chr(96) + ".*" + chr(96) + ")"),
+                  "      entryPoints: [web]", "      rule: " + q("HostRegexp(" + BT + ".*" + BT + ")"),
                   "      middlewares: [redirect-to-https@file]", "      service: dummy-svc", "      priority: 2",
                   "  services:", "    dummy-svc:", "      loadBalancer:", "        servers:",
                   "          - url: " + q("http://127.0.0.1:65535")]
@@ -288,11 +366,10 @@ def gen_redirect(s, dynamic_dir):
         mids += ["    redirect-to-https:", "      redirectScheme:",
                  "        scheme: https", "        port: " + q(s["https_port"]), "        permanent: true"]
     for i, rd in enumerate(s["redirects"]):
-        if not rd.get("regex") or not rd.get("replacement"):
-            continue
-        mids += ["    redirect-alias-%d:" % i, "      redirectRegex:",
-                 "        regex: " + q(rd["regex"]), "        replacement: " + q(rd["replacement"]),
-                 "        permanent: true"]
+        if rd.get("regex") and rd.get("replacement"):
+            mids += ["    redirect-alias-%d:" % i, "      redirectRegex:",
+                     "        regex: " + q(rd["regex"]), "        replacement: " + q(rd["replacement"]),
+                     "        permanent: true"]
     if mids:
         lines += ["  middlewares:"] + mids
     return lines
@@ -307,137 +384,137 @@ def gen_tls(s):
         fc = str(s.get("fnos_cert_fullchain") or "")
         ky = str(s.get("fnos_cert_key") or "")
         if fc.startswith(base + "/") and ky.startswith(base + "/"):
-            cert_file = "/cert/" + fc[len(base) + 1:]
-            key_file = "/cert/" + ky[len(base) + 1:]
-        else:
-            # 目录不匹配时退化为按文件名在 /cert 下查找（需用户确认 wizard_cert_host_dir）
-            cert_file = "/cert/" + Path(fc).name if fc else ""
-            key_file = "/cert/" + Path(ky).name if ky else ""
-        if not cert_file or not key_file:
-            return lines
+            cert_file, key_file = "/cert/" + fc[len(base) + 1:], "/cert/" + ky[len(base) + 1:]
+        elif fc and ky:
+            cert_file, key_file = "/cert/" + Path(fc).name, "/cert/" + Path(ky).name
     elif mode == "custom":
         cert_file = "/data/certificates/" + s["wizard_cert_file"]
         key_file = "/data/certificates/" + s["wizard_key_file"]
+    if cert_file and key_file:
+        lines += ["tls:", "  stores:", "    default:", "      defaultCertificate:",
+                  "        certFile: " + q(cert_file), "        keyFile: " + q(key_file)]
     elif mode == "acme":
         lines += ["# ACME 证书由 certificatesResolvers.letsencrypt 按路由 certResolver 签发"]
     else:
         lines += ["# 自签证书由 Traefik 默认行为提供"]
-    if cert_file and key_file:
-        lines += ["tls:", "  stores:", "    default:", "      defaultCertificate:",
-                  "        certFile: " + q(cert_file), "        keyFile: " + q(key_file)]
-    lines += ["  options:", "    default:", "      minVersion: " + s["tls_min_version"],
-              "      curvePreferences:"]
+    lines += ["  options:", "    default:", "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
     lines += ["        - " + c for c in s["tls_curves"]]
     return lines
 
 
+def header_lines(indent):
+    out = [
+        indent + "headers:", indent + "  sslRedirect: false", indent + "  forceSTSHeader: false",
+        indent + "  contentTypeNosniff: true", indent + "  browserXssFilter: true",
+        indent + "  frameDeny: false", indent + '  customFrameOptionsValue: ""',
+        indent + "  customResponseHeaders:", indent + '    Content-Security-Policy: "frame-ancestors *;"',
+        indent + "  sslProxyHeaders:", indent + '    X-Forwarded-Proto: "https"',
+    ]
+    return out
+
+
 def gen_middlewares(s):
-    lines = ["# 动态中间件 —— 由统一生成器产出（不再覆盖用户手写 middlewares.yml）",
-             "http:", "  middlewares:", "    secure-headers:"]
+    lines = ["# 动态中间件 —— 由统一生成器产出", "http:", "  middlewares:"]
     chain = ["http-header"]
     if as_bool(s["xff_fix_enabled"]):
         chain.append("xff2realip@file")
     if as_bool(s["waf_enabled"]):
         chain.append("my-waf@file")
+    lines += ["    secure-headers:"]
     if len(chain) > 1:
-        lines += ["      chain:", "        middlewares:"]
-        lines += ["          - " + c for c in chain]
+        lines += ["      chain:", "        middlewares:"] + ["          - " + c for c in chain]
+        lines += ["    http-header:"] + header_lines("      ")
     else:
-        lines += ["      headers:", "        sslRedirect: false", "        forceSTSHeader: false",
-                  "        contentTypeNosniff: true", "        browserXssFilter: true",
-                  "        frameDeny: false", '        customFrameOptionsValue: ""',
-                  "        customResponseHeaders:",
-                  '          Content-Security-Policy: "frame-ancestors *;"',
-                  "        sslProxyHeaders:", '          X-Forwarded-Proto: "https"']
-        if as_bool(s["cors_enabled"]):
-            lines += ["        accessControlAllowMethods:", "          - GET", "          - OPTIONS",
-                      "          - PUT", "          - POST", "          - DELETE", "          - PATCH",
-                      "        accessControlAllowOriginList:"]
-            lines += ["          - " + q(o) for o in (s["cors_origins"] or ["*"])]
-            lines += ["        accessControlAllowHeaders:", '          - "*"',
-                      "        accessControlExposeHeaders:", '          - "*"',
-                      "        accessControlMaxAge: 100", "        addVaryHeader: true"]
-    if len(chain) > 1:
-        lines += ["    http-header:", "      headers:", "        sslRedirect: false",
-                  "        forceSTSHeader: false", "        contentTypeNosniff: true",
-                  "        browserXssFilter: true", "        frameDeny: false",
-                  '        customFrameOptionsValue: ""',
-                  "        customResponseHeaders:",
-                  '          Content-Security-Policy: "frame-ancestors *;"',
-                  "        sslProxyHeaders:", '          X-Forwarded-Proto: "https"']
-        if as_bool(s["cors_enabled"]):
-            lines += ["        accessControlAllowMethods:", "          - GET", "          - OPTIONS",
-                      "          - PUT", "          - POST", "          - DELETE", "          - PATCH",
-                      "        accessControlAllowOriginList:"]
-            lines += ["          - " + q(o) for o in (s["cors_origins"] or ["*"])]
-            lines += ["        accessControlAllowHeaders:", '          - "*"',
-                      "        accessControlExposeHeaders:", '          - "*"',
-                      "        accessControlMaxAge: 100", "        addVaryHeader: true"]
-        if as_bool(s["xff_fix_enabled"]):
-            lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-        if as_bool(s["waf_enabled"]):
-            lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
-                      "          directives:", "            - SecRuleEngine On",
-                      "            - SecDebugLog /dev/stdout"]
-    users = s["basic_auth_users"]
+        lines += header_lines("      ")
+    if as_bool(s["cors_enabled"]):
+        target = lines.index("    http-header:") + 1 if len(chain) > 1 else 2
+        lines[target:target] = [
+            "        accessControlAllowMethods:", "          - GET", "          - OPTIONS",
+            "          - PUT", "          - POST", "          - DELETE", "          - PATCH",
+            "        accessControlAllowOriginList:",
+        ] + ["          - " + q(o) for o in (s["cors_origins"] or ["*"])] + [
+            "        accessControlAllowHeaders:", '          - "*"',
+            "        accessControlExposeHeaders:", '          - "*"',
+            "        accessControlMaxAge: 100", "        addVaryHeader: true",
+        ]
+    if as_bool(s["xff_fix_enabled"]):
+        lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
+    if as_bool(s["waf_enabled"]):
+        lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
+                  "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
+    users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]
     lines += ["    basic-auth:", "      basicAuth:", "        users:"]
-    if users:
-        for u in users:
-            lines += ["          - " + q(str(u["user"]) + ":" + str(u["hash"]))]
-    else:
-        lines += ["          - " + q("admin:$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT")]
+    lines += ["          - " + q(str(u["user"]) + ":" + str(u["hash"])) for u in users]
     if as_bool(s["wizard_dashboard_enable"]) and s["wizard_dashboard_pass"]:
-        import subprocess
         try:
             h = subprocess.check_output(["openssl", "passwd", "-apr1", str(s["wizard_dashboard_pass"])], stderr=subprocess.DEVNULL).decode().strip()
         except Exception:
             h = ""
-        lines += ["    dash-auth:", "      basicAuth:", "        users:"]
-        if h:
-            lines += ["          - " + q(str(s["wizard_dashboard_user"] or "admin") + ":" + h)]
-        else:
-            lines += ["          - " + q("admin:$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT")]
+        lines += ["    dash-auth:", "      basicAuth:", "        users:",
+                  "          - " + q(str(s["wizard_dashboard_user"] or "admin") + ":" + (h or "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"))]
+    # 命名中间件预设
+    for p in s["middleware_profiles"]:
+        name, typ = p["name"], p["type"]
+        lines += ["    " + name + ":"]
+        if typ == "headers":
+            lines += ["      headers:", "        customResponseHeaders:"]
+            for k, v in (p.get("headers") or {}).items():
+                if not re.fullmatch(r"[A-Za-z0-9-]+", str(k)):
+                    die("非法响应头名 %r" % k)
+                lines += ["          " + str(k) + ": " + q(v)]
+        elif typ == "stripPrefix":
+            lines += ["      stripPrefix:", "        prefixes:"]
+            lines += ["          - " + q(x) for x in (p.get("prefixes") or ["/"])]
+        elif typ == "fixHost":
+            lines += ["      headers:", "        customRequestHeaders:", "          Host: " + q(p.get("host", ""))]
+        elif typ == "redirectRegex":
+            lines += ["      redirectRegex:", "        regex: " + q(p.get("regex", "")),
+                      "        replacement: " + q(p.get("replacement", "")), "        permanent: true"]
+    lines += ["  serversTransports:", "    insecure-skip:", "      insecureSkipVerify: true",
+              "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
+    lines += ["        - " + c for c in s["tls_curves"]]
     return lines
 
 
 def gen_dashboard(s):
     if not as_bool(s["wizard_dashboard_enable"]) or not s["wizard_dashboard_pass"]:
         return []
-    lines = ["# 远程 Dashboard（HTTPS + BasicAuth）—— 由统一生成器产出",
-             "http:", "  routers:", "    dashboard:"]
-    ep = "websecure"
-    lines += ["      entryPoints: [" + ep + "]"]
-    if s["wizard_domain"]:
-        lines += ["      rule: " + q("Host(" + chr(96) + "traefik." + s["wizard_domain"] + chr(96) + ") && PathPrefix(" + chr(96) + "/dashboard" + chr(96) + ")")]
-    lines += ["      service: api@internal", "      middlewares:",
-              "        - secure-headers@file", "        - dash-auth@file"]
-    lines += route_tls(s)
-    lines += ["      priority: 100"]
-    return lines
+    host = "traefik." + s["wizard_base_domain"]
+    return [
+        "# 远程 Dashboard（HTTPS + BasicAuth）—— 由统一生成器产出", "http:", "  routers:", "    dashboard:",
+        "      entryPoints: [websecure]",
+        "      rule: " + q("Host(" + BT + host + BT + ") && PathPrefix(" + BT + "/dashboard" + BT + ")"),
+        "      service: api@internal", "      middlewares:", "        - secure-headers@file",
+        "        - dash-auth@file",
+    ] + route_tls(s) + ["      priority: 100"]
 
 
 def gen_routes(s):
-    if not s["routes"]:
+    active = [r for r in s["routes"] if r.get("enabled") is not False and r.get("source") != "tcp"]
+    if not active:
         return []
-    lines = ["# 手动路由与 App Center 映射 —— 由统一生成器产出", "http:", "  routers:"]
-    for r in s["routes"]:
+    lines = ["# 统一路由表（App Center / Docker / 自定义）—— 由统一生成器产出", "http:", "  routers:"]
+    for r in active:
         name = r["name"]
         lines += ["    " + name + ":", "      entryPoints: [" + ", ".join(r.get("entrypoints") or ["websecure"]) + "]",
                   "      rule: " + q(host_rule(r["domains"], str(r.get("path_prefix", "")))),
                   "      service: " + name + "-svc"]
-        mids = ["secure-headers@file"]
-        if r.get("strip_prefix"):
+        mids = []
+        if not r.get("no_default_headers"):
+            mids.append("secure-headers@file")
+        if r.get("strip_prefix") and r.get("path_prefix"):
             mids.append("strip-" + name + "@file")
-        for extra in (r.get("middlewares") or []):
-            if extra and extra not in mids:
-                mids.append(extra)
-        lines += ["      middlewares:"]
-        lines += ["        - " + m for m in mids]
+        for m in (r.get("middlewares") or []):
+            full = m if m.endswith("@file") else m + "@file"
+            if full not in mids:
+                mids.append(full)
+        if mids:
+            lines += ["      middlewares:"] + ["        - " + m for m in mids]
         if r.get("tls", True) and "websecure" in (r.get("entrypoints") or ["websecure"]):
             lines += route_tls(s)
         lines += ["      priority: " + str(r.get("priority", 10)), ""]
     lines += ["  services:"]
-    for r in s["routes"]:
+    for r in active:
         name = r["name"]
         lines += ["    " + name + "-svc:", "      loadBalancer:"]
         if r.get("servers_transport"):
@@ -446,29 +523,32 @@ def gen_routes(s):
         if r.get("pass_host_header", True):
             lines += ["        passHostHeader: true"]
         lines += [""]
-    strip = [r for r in s["routes"] if r.get("strip_prefix") and r.get("path_prefix")]
+    strip = [r for r in active if r.get("strip_prefix") and r.get("path_prefix")]
     if strip:
         lines += ["  middlewares:"]
         for r in strip:
-            lines += ["    strip-" + r["name"] + ":", "      stripPrefix:",
-                      "        prefixes:", "          - " + q(r["path_prefix"])]
+            lines += ["    strip-" + r["name"] + ":", "      stripPrefix:", "        prefixes:",
+                      "          - " + q(r["path_prefix"])]
     return lines
 
 
 def gen_tcp(s):
-    if not s["tcp_routes"]:
+    active = [r for r in s["routes"] if r.get("enabled") is not False and r.get("source") == "tcp"]
+    if not active:
         return []
-    lines = ["# TCP 透传（FN Connect / 飞牛 gRPC）—— 由统一生成器产出", "tcp:", "  routers:"]
-    for r in s["tcp_routes"]:
+    sni = s.get("wizard_fnos_host") or s["wizard_base_domain"]
+    lines = ["# TCP 透传（HostSNI 与飞牛主页一致）—— 由统一生成器产出", "tcp:", "  routers:"]
+    for r in active:
         lines += ["    " + r["name"] + ":", "      entryPoints: [" + ", ".join(r.get("entrypoints") or ["websecure"]) + "]",
-                  "      rule: " + q("HostSNI(" + chr(96) + r["sni"] + chr(96) + ")"),
+                  "      rule: " + q("HostSNI(" + BT + sni + BT + ")"),
                   "      service: " + r["name"] + "-svc"]
         if r.get("passthrough", True):
             lines += ["      tls:", "        passthrough: true"]
     lines += ["  services:"]
-    for r in s["tcp_routes"]:
+    for r in active:
+        addr = str(r["target"]).replace("http://", "").replace("https://", "").rstrip("/")
         lines += ["    " + r["name"] + "-svc:", "      loadBalancer:", "        servers:",
-                  "          - address: " + q(r["address"])]
+                  "          - address: " + q(addr)]
     return lines
 
 
@@ -479,11 +559,9 @@ def sync_static(pkg_docker, data_dir, s):
         text = src.read_text(encoding="utf-8")
         caserver = "https://acme-staging-v02.api.letsencrypt.org/directory" if s["wizard_acme_ca"] == "staging" else "https://acme-v02.api.letsencrypt.org/directory"
         text = text.replace("__ACME_CASERVER__", caserver)
-        # 可信 IP 列表同步（仅替换 websecure 的首个 trustedIPs 块）
-        ips = s["trusted_ips"]
-        if ips:
+        if s["trusted_ips"]:
             pattern = re.compile(r"(  websecure:\n(?:.*\n)*?      trustedIPs:\n)((?:        - .*\n)+)")
-            repl = lambda m: m.group(1) + "".join("        - " + q(x) + "\n" for x in ips)
+            repl = lambda m: m.group(1) + "".join("        - " + q(x) + "\n" for x in s["trusted_ips"])
             text = pattern.sub(repl, text, count=1)
         write_file(dst, text.splitlines())
 
@@ -498,10 +576,12 @@ def main():
     (data_dir / "certificates").mkdir(parents=True, exist_ok=True)
     s = load_state(data_dir)
     validate_state(s)
+    save_state(data_dir, s)   # 落盘迁移后的结构
     backup_generated(dynamic_dir)
     outputs = {
         "zz-generated-fnos.yml": gen_fnos(s),
-        "zz-generated-redirect.yml": gen_redirect(s, dynamic_dir),
+        "zz-generated-wildcard.yml": gen_wildcard(s),
+        "zz-generated-redirect.yml": gen_redirect(s),
         "zz-generated-tls.yml": gen_tls(s),
         "zz-generated-middlewares.yml": gen_middlewares(s),
         "zz-generated-dashboard.yml": gen_dashboard(s),
@@ -510,7 +590,6 @@ def main():
     }
     for name, lines in outputs.items():
         write_file(dynamic_dir / name, lines if lines else ["# 当前未启用"])
-    # 种子文件：仅首次安装拷贝，保留用户修改
     for seed_name in ("external-service.yml", "middlewares.yml"):
         target = dynamic_dir / seed_name
         src = pkg_docker / "dynamic" / seed_name
