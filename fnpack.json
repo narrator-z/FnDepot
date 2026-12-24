@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "137.83KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.0/traefik_all.fpk",
+    "size": "138.25KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.2.1/traefik_all.fpk",
     "changelog": "修复飞牛宿主桥握手卡住导致界面只剩静态按钮无响应的问题；其余同 2.2.0"
   },
   "moviepilot": {
