@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "118.95KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.0.0/traefik_all.fpk",
+    "size": "129.00KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.0.1/traefik_all.fpk",
     "changelog": "修复本机安装后 SPA 无法启动与飞牛主页反代未生效（适配 app.tgz 展开路径、改写字面量共享挂载、生成器随容器分发、修复 rawdata/docker API 解析）；应用名改为 Traefik"
   },
   "moviepilot": {
