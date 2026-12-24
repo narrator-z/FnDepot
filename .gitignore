@@ -6,3 +6,7 @@
 
 # 本地构建工具（fnpack 等，不纳入仓库）
 .tool/
+
+# Python 字节码缓存
+__pycache__/
+*.pyc
