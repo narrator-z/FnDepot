@@ -1,6 +1,6 @@
 export const I18N = {
   'zh-CN': {
-    brandSub:'飞牛反向代理', refresh:'刷新', fnosSettings:'飞牛应用设置',
+    brandSub:'fnOS', refresh:'刷新', fnosSettings:'飞牛应用设置',
     navOverview:'总览', navEntry:'入口与飞牛系统', navCerts:'证书与 TLS', navRoutes:'路由与服务',
     navSecurity:'安全与插件', navLogs:'日志与诊断', navSettings:'设置',
     admin:'管理员', readonly:'只读', save:'保存并重生成', add:'添加', del:'删除',

@@ -125,7 +125,7 @@ def convert(text):
     for k, v in mids.items():
         rr = v.get("redirectRegex") if isinstance(v, dict) else None
         if isinstance(rr, dict) and rr.get("regex") and rr.get("replacement"):
-            repl = str(rr["replacement"]).replace("230126.best", "\${domain}")
+            repl = str(rr["replacement"]).replace("230126.best", "${domain}")
             result["redirects"].append({"regex": str(rr["regex"]), "replacement": repl})
 
     sh = mids.get("secure-headers") or {}

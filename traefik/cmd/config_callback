@@ -51,12 +51,29 @@ if isinstance(certs, list) and certs:
     if isinstance(used, dict):
         state.setdefault("fnos_cert_fullchain", used.get("fullchain") or used.get("certificate") or "")
         state.setdefault("fnos_cert_key", used.get("privateKey") or "")
-        # wizard_cert_host_dir 保持证书根目录（默认 /usr/trim/var/trim_connect/ssls），
-        # 这样续期换 epoch 目录后只需重生成 YAML，无需重建容器挂载。
         if state.get("wizard_tls_mode") == "fnos" and not state.get("fnos_cert_fullchain"):
             state["wizard_tls_mode"] = "selfsigned"
 
 state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+# fnOS 安装器会把 ${TRIM_DATA_SHARE_PATHS}:/data 的容器目标改写为 <share>/data，
+# 导致 Traefik 找不到 /data/traefik.yaml。改写字面量共享路径，固定挂载到 /data。
+share = os.environ.get("TRIM_DATA_SHARE_PATHS", "").split(":")[0]
+appdest = os.environ.get("TRIM_APPDEST", "")
+compose = Path(appdest) / "docker" / "docker-compose.yaml" if appdest else None
+if compose and compose.is_file() and share:
+    try:
+        text = compose.read_text(encoding="utf-8")
+        orig = text
+        text = text.replace("${TRIM_DATA_SHARE_PATHS}:/data", share + ":/data")
+        # app.tgz 被展开到 ${TRIM_APPDEST} 根，路径无 app/ 前缀
+        text = text.replace("${TRIM_APPDEST}/app/server:", "${TRIM_APPDEST}/server:")
+        text = text.replace("${TRIM_APPDEST}/app/ui:", "${TRIM_APPDEST}/ui:")
+        text = text.replace("${TRIM_APPDEST}/app/cmd:", "${TRIM_APPDEST}/server:")
+        if text != orig:
+            compose.write_text(text, encoding="utf-8")
+    except OSError as e:
+        print("compose 路径修正跳过: %s" % e, file=sys.stderr)
 PY
 
 python3 "${DIR}/generate_config.py"

@@ -18,7 +18,7 @@ APPDEST = Path(os.environ.get("TRIM_APPDEST", "/target"))
 DATA = Path(os.environ.get("TRIM_DATA_SHARE_PATHS", "/data").split(":")[0])
 HERE = Path(__file__).resolve().parent
 UI_DIR = Path("/app/ui") if Path("/app/ui").is_dir() else HERE.parent / "ui"
-CMD_DIR = Path("/app/cmd") if Path("/app/cmd").is_dir() else (HERE.parent.parent / "cmd" if (HERE.parent.parent / "cmd").is_dir() else APPDEST / "cmd")
+CMD_DIR = Path("/app/cmd") if (Path("/app/cmd") / "generate_config.py").is_file() else HERE
 SOCKET_PATH = APPDEST / "app.sock"
 PREFIX = "/app/traefik"
 DOCKER_SOCK = "/var/run/docker.sock"
@@ -41,7 +41,8 @@ def unix_get(sock_path, path, timeout=3):
     s.settimeout(timeout)
     try:
         s.connect(sock_path)
-        s.sendall(("GET " + path + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").encode())
+        # HTTP/1.0 让 Docker daemon 返回非 chunked 响应；同时兼容 chunked 解码
+        s.sendall(("GET " + path + " HTTP/1.0\r\nHost: localhost\r\n\r\n").encode())
         buf = b""
         while True:
             chunk = s.recv(65536)
@@ -52,6 +53,18 @@ def unix_get(sock_path, path, timeout=3):
                 break
         head, _, body = buf.partition(b"\r\n\r\n")
         status = int(head.split(b"\r\n")[0].split()[1])
+        if b"chunked" in head.lower():
+            out = b""
+            while True:
+                line, sep, rest = body.partition(b"\r\n")
+                if not sep:
+                    break
+                size = int(line.split(b";")[0], 16)
+                if size == 0:
+                    break
+                out += rest[:size]
+                body = rest[size + 2:]
+            body = out
         return status, body.decode("utf-8", "replace")
     finally:
         s.close()
@@ -134,12 +147,11 @@ def traefik_rawdata():
     code, data = http_get("http://traefik:8080/api/rawdata")
     if code != 200:
         return {"ok": False, "error": data.get("error", "rawdata 不可用")}
-    http = data.get("http") or {}
     return {
         "ok": True,
-        "routers": sorted((http.get("routers") or {}).keys()),
-        "services": sorted((http.get("services") or {}).keys()),
-        "middlewares": sorted((http.get("middlewares") or {}).keys()),
+        "routers": sorted((data.get("routers") or {}).keys()),
+        "services": sorted((data.get("services") or {}).keys()),
+        "middlewares": sorted((data.get("middlewares") or {}).keys()),
         "tls_certs": len(data.get("tls", {}).get("certificates") or []),
     }
 
@@ -174,7 +186,7 @@ def alerts(state, fnos, raw, disc):
         out.append({"level": "warn", "text": "ACME 模式未填写注册邮箱"})
     if state.get("wizard_tls_mode") == "acme" and hp != "80":
         out.append({"level": "warn", "text": "HTTP-01 挑战默认需要 80 端口对外可达"})
-    if state.get("wizard_tls_mode") == "fnos" and str(state.get("fnos_cert_host_dir", "")).rstrip("/") != "/usr/trim/var/trim_connect/ssls":
+    if state.get("wizard_tls_mode") == "fnos" and str(state.get("wizard_cert_host_dir", "")).rstrip("/") != "/usr/trim/var/trim_connect/ssls":
         if str(state.get("fnos_cert_fullchain", "")).startswith("/usr/trim/var/trim_connect/ssls/"):
             out.append({"level": "warn", "text": "证书中心挂载目录与权威证书路径不一致，请检查 wizard_cert_host_dir"})
     if not raw.get("ok"):

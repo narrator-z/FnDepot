@@ -1,4 +1,4 @@
-# Traefik 反向代理（fnOS 2.0）
+# Traefik（fnOS 2.0）
 
 飞牛 fnOS 通用版 Traefik 应用：自带统一网关管理界面，自动读取飞牛主入口与证书中心，支持 Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。
 

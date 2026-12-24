@@ -1,7 +1,7 @@
 {
     ".url": {
         "traefik.Application": {
-            "title": "Traefik 反向代理",
+            "title": "Traefik",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "",

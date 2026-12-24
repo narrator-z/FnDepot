@@ -45,9 +45,10 @@ services:
       - traefik
     volumes:
       - "${TRIM_APPDEST}:/target"
-      - "${TRIM_APPDEST}/app/server:/app/server:ro"
-      - "${TRIM_APPDEST}/app/ui:/app/ui:ro"
-      - "${TRIM_APPDEST}/cmd:/app/cmd:ro"
+      # fnOS 安装时把 app.tgz 内容直接展开到 ${TRIM_APPDEST}，故路径无 app/ 前缀
+      - "${TRIM_APPDEST}/server:/app/server:ro"
+      - "${TRIM_APPDEST}/ui:/app/ui:ro"
+      - "${TRIM_APPDEST}/server:/app/cmd:ro"
       - "${TRIM_DATA_SHARE_PATHS}:/data"
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
       - "/usr/trim/etc/network_gateway_setting.conf:/host/fnos-setting.json:ro"

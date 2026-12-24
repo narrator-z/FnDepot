@@ -6,7 +6,7 @@ global:
 
 api:
   dashboard: true
-  insecure: false
+  insecure: true              # 仅容器内 8080（不发布到宿主机），供 /ping 与 /api/rawdata 使用
 
 ping:
   entryPoint: traefik

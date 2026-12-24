@@ -4,7 +4,7 @@
     "items": [
       {
         "type": "tips",
-        "helpText": "您即将卸载 Traefik 反向代理应用。请选择如何处理应用数据（日志、证书、生成的动态配置等）。"
+        "helpText": "您即将卸载 Traefik 应用。请选择如何处理应用数据（日志、证书、生成的动态配置等）。"
       },
       {
         "type": "radio",
