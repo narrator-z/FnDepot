@@ -236,7 +236,8 @@ function pageAppCenter() {
         '<td><code>' + esc(a.app_id) + '</code><br><span class="muted">' + esc(a.protocol + " :" + (a.port || "?") + " " + (a.url || "/")) + '</span></td>' +
         '<td><span class="muted">' + esc(a.container || "-") + '</span><br>' + esc((a.networks || []).join(", ")) + '</td>' +
         '<td><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> ' +
-        '子域名 <input class="acSub" data-id="' + esc(a.app_id) + '" value="' + esc(sub) + '" style="width:110px;display:inline-block"> .' + esc(base) +
+        '子域名 <input class="acSub" data-id="' + esc(a.app_id) + '" value="' + esc(sub) + '" style="width:95px;display:inline-block"> .' + esc(base) +
+        ' 端口 <input class="acPort" data-id="' + esc(a.app_id) + '" value="' + (String(a.port).isdigit() ? esc(a.port) : "") + '" placeholder="主机端口" style="width:75px;display:inline-block">' +
         ' <button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></td>' +
         '<td><code>' + esc(url) + '</code></td><td><button class="ghost sm copy" data-copy="' + esc(url) + '">' + esc(tr("copy")) + '</button></td></tr>';
     }).join("") : '<tr><td colspan="6" class="muted">未检测到已安装应用（请确认 /host/appcenter 挂载）</td></tr>') +
@@ -400,15 +401,16 @@ function cleanName(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9-]
 function bindAppCenter() {
   document.querySelectorAll(".acSave").forEach(b => b.onclick = () => {
     const id = b.dataset.id, sub = document.querySelector('.acSub[data-id="' + id + '"]').value.trim();
+    const port = document.querySelector('.acPort[data-id="' + id + '"]').value.trim();
     const en = document.querySelector('.acEnable[data-id="' + id + '"]').checked;
     const a = apps.find(x => x.app_id === id);
-    if (!a || !sub || !a.port) return toast("子域名或端口缺失，无法启用", true);
+    if (!a || !sub || !/^\d{2,5}$/.test(port)) return toast("请填写子域名与有效主机端口", true);
     const name = cleanName(sub);
     post("/routes", {route: {
       id: "app-" + name, name: name, source: "appcenter", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
-      target: "http://host.docker.internal:" + a.port, entrypoints: ["websecure"], tls: true, priority: 10,
-      middlewares: ["secure-headers"], meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: a.port}
+      target: "http://host.docker.internal:" + port, entrypoints: ["websecure"], tls: true, priority: 10,
+      middlewares: ["secure-headers"], meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port}
     }}, "App Center 代理已保存");
   });
 }
