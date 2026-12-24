@@ -1,0 +1,148 @@
+// 最小 DOM + 模拟 API 测试：验证所有页面渲染与主要交互（无浏览器依赖）
+import fs from "fs";
+import path from "path";
+import os from "os";
+import { pathToFileURL } from "url";
+
+const uiDir = path.resolve(process.argv[2] || "app/ui");
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "traefik-ui-test-"));
+fs.writeFileSync(path.join(tmp, "sdk.mjs"), 'export class TrimApp { constructor(){ this.isWeb=true; this.isStandaloneWeb=false; this.initPromise=Promise.resolve(); } async getPlatformConfig(){ return {language:"zh-CN",theme:"light"}; } $on(){} openAppSetting(){return Promise.resolve();} openURL(){return Promise.resolve();} }');
+let src = fs.readFileSync(path.join(uiDir, "app.js"), "utf8")
+  .replace('./vendor/trim-web-app.bin', path.join(tmp, "sdk.mjs"))
+  .replace('./i18n.js', path.join(uiDir, "i18n.js"));
+src += '\nglobalThis.__pages={pageOverview,pageDirectory,pageEntry,pageCerts,pageAppCenter,pageDocker,pageCustom,pageMiddlewares,pageDynamic,pageLogs,pageSettings};\n';
+src += 'globalThis.__bind={bindPage,bindOverview,bindAppCenter,bindDocker,bindCustom,bindMiddlewares,bindDynamic,saveConfig,baseDomain,midChips,pickedMids};\n';
+const appFile = path.join(tmp, "app.mjs");
+fs.writeFileSync(appFile, src);
+
+class Elem {
+  constructor(tag="div"){ this.tagName=tag; this.children=[]; this.attrs={}; this.dataset={};
+    this._html=""; this.value=""; this.checked=false; this.disabled=false; this.style={}; this.files=[]; this.onclick=null; this.onchange=null; }
+  set innerHTML(v){ this._html=String(v); all.splice(0); Object.keys(byClass).forEach(k=>delete byClass[k]); Object.keys(byName).forEach(k=>delete byName[k]); parseHtml(this._html); }
+  get innerHTML(){ return this._html; }
+  setAttribute(k,v){ this.attrs[k]=v; } getAttribute(k){ return this.attrs[k]; }
+  appendChild(c){ this.children.push(c); } remove(){}
+  querySelectorAll(s){ return document.querySelectorAll(s); }
+  querySelector(s){ return document.querySelector(s); }
+  addEventListener(k,fn){ this["on"+k]=fn; }
+}
+const ids={}, byClass={}, byName={}, all=[];
+function parseHtml(html){
+  const re=/<([a-z0-9]+)([^>]*)>/gi; let m, curMid="";
+  while((m=re.exec(html))){
+    const attrs=m[2]; const e=new Elem(m[1]); e.attrs.class=(attrs.match(/\bclass="([^"]*)"/)||["",""])[1]||""; all.push(e);
+    const cls=(attrs.match(/\bclass="([^"]*)"/)||["",""])[1].trim().split(/\s+/).filter(Boolean);
+    const id=(attrs.match(/\bid="([^"]*)"/)||["",""])[1];
+    const name=(attrs.match(/\bname="([^"]*)"/)||["",""])[1];
+    const did=(attrs.match(/\bdata-id="([^"]*)"/)||["",""])[1];
+    const dn=(attrs.match(/\bdata-name="([^"]*)"/)||["",""])[1];
+    const dg=(attrs.match(/\bdata-midgroup="([^"]*)"/)||["",""])[1];
+    if(id){ e.id=id; ids[id]=e; }
+    if(did) e.dataset.id=did; if(dn) e.dataset.name=dn;
+    if(dg){ e.dataset.midgroup=dg; curMid=dg; }
+    if(m[1].toLowerCase()==="div" && !dg) curMid="";
+    if(m[1].toLowerCase()==="input" && !dg) e.dataset.midgroup=curMid;
+    cls.forEach(c=>(byClass[c]=byClass[c]||[]).push(e));
+    if(name){ (byName[name]=byName[name]||[]).push(e); e.name=name; }
+    if(/\bchecked\b/.test(attrs)) e.checked=true;
+    if(/\bdisabled\b/.test(attrs)) e.disabled=true;
+    const v=(attrs.match(/\bvalue="([^"]*)"/)||["",""])[1]; if(v) e.value=v;
+  }
+}
+function matchOne(e,sel){
+  const m=sel.match(/^#([\w-]+)$/); if(m) return e.id===m[1];
+  const p=sel.match(/^\.([\w-]+)(?:\[data-(id|name|midgroup)="([^"]+)"\])?$/);
+  if(p) return (e.attrs.class||"").split(/\s+/).indexOf(p[1])>=0 && (!p[2] || e.dataset[p[2]]===p[3]);
+  const parts=sel.match(/\[([\w-]+)="([^"]+)"\]/g)||[];
+  if(parts.length){ return parts.every(part=>{ const [,k,v]=part.match(/\[([\w-]+)="([^"]+)"\]/);
+    if(k==="value") return e.value===v;
+    if(k.startsWith("data-")) return e.dataset[k.slice(5)]===v;
+    return e[k]===v || e.attrs[k]===v; }); }
+  if(sel==="input") return e.tagName==="input";
+  return false;
+}
+const document={
+  documentElement:new Elem("html"),
+  getElementById(id){ return ids[id] || (ids[id]=new Elem()); },
+  createElement(t){ return new Elem(t); },
+  querySelectorAll(sel){
+    if(sel==="button") return byClass.__nav||[];
+    if(sel.includes(" ") && sel.indexOf("input[value=")>0){
+      const g=(sel.match(/data-midgroup="([^"]+)"/)||["",""])[1], v=(sel.match(/input\[value="([^"]+)"\]/)||["",""])[1];
+      return all.filter(e=>e.dataset.midgroup===g && e.value===v);
+    }
+    if(sel.includes(" ")){
+      const [p1,p2]=sel.split(/\s+/);
+      const group=document.querySelectorAll(p1).filter(g=>g.tagName!=="input");
+      return group.flatMap(g=>{
+        const cls=p2.match(/^\.([\w-]+)/);
+        return cls ? (byClass[cls[1]]||[]).filter(x=>x.dataset.midgroup===g.dataset.midgroup && x.checked) : [];
+      });
+    }
+    return all.filter(e=>matchOne(e,sel));
+  },
+  querySelector(sel){ return this.querySelectorAll(sel)[0]||null; }
+};
+globalThis.document=document;
+globalThis.location={pathname:"/app/traefik"};
+globalThis.window={scrollTo(){}};
+globalThis.confirm=()=>true;
+const posts=[];
+const data={
+  "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
+  "/api/overview":{state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[],middleware_profiles:[]},
+    fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
+    traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
+    certs:[],alerts:[],proxies:[],domain:{base:"230126.best",fnos_host:"fn.230126.best",aliases:["260123.xyz"],wildcard:false},
+    available_middlewares:["secure-headers","basic-auth","xff2realip","my-waf"]},
+  "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
+    {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
+  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null}]},
+  "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
+  "/api/dynamic?file=external-service.yml":{name:"external-service.yml",content:"http:\n  routers: {}",generated:false},
+  "/api/logs?lines=300":{lines:["level=info msg=ready"]},
+  "/api/traefik":{ok:true,routers:["fnos-system-https@file"]}
+};
+globalThis.fetch=async (u,opt)=>{
+  const p=u.replace("/app/traefik","");
+  if(opt&&opt.method==="POST"){ posts.push({path:p,body:JSON.parse(opt.body)}); return {ok:true,status:200,json:async()=>({ok:true,saved:"external-service.yml",backup:"",traefik:{ok:true,routers:[]},lines:[]})}; }
+  return {ok:true,status:200,json:async()=>data[p]||{ok:true}};
+};
+await import(pathToFileURL(appFile).href);
+await new Promise(r=>setTimeout(r,60));
+let errs=0;
+const show=(n)=>{ document.getElementById("content").innerHTML=globalThis.__pages[n](); };
+for(const [name,fn] of Object.entries(globalThis.__pages)){
+  try { show(name); const html=document.getElementById("content").innerHTML; if(typeof html!=="string"||html.length<50) throw new Error("empty html"); console.log("RENDER OK",name,html.length); }
+  catch(e){ errs++; console.error("RENDER FAIL",name,e.message); }
+}
+// App Center: 展开并保存 1Panel（含自定义中间件）
+show("pageAppCenter"); globalThis.__bind.bindAppCenter();
+ids["acSub_1panel.Application"].value="panel";
+ids["acPort_1panel.Application"].value="18090";
+const acEnable=document.querySelector('.acEnable[data-id="1panel.Application"]'); acEnable.checked=true;
+document.querySelector('[data-midgroup="ac|1panel.Application"] input[value="xff2realip"]').checked=true;
+document.querySelector('.acSave[data-id="1panel.Application"]').onclick();
+show("pageDocker"); globalThis.__bind.bindDocker();
+ids["dkSub_ntfy"].value="ntfy";
+document.querySelector('.dkPort[data-name="ntfy"]').value="12380";
+document.querySelector('.dkEnable[data-name="ntfy"]').checked=true;
+document.querySelector('[data-midgroup="dk|ntfy"] input[value="my-waf"]').checked=true;
+document.querySelector('.dkSave[data-name="ntfy"]').onclick();
+show("pageCustom"); globalThis.__bind.bindCustom();
+ids["cu_name"].value="pve"; ids["cu_sub"].value="pve"; ids["cu_url"].value="https://192.168.31.10:8006";
+document.querySelector('[data-midgroup="cu|new"] input[value="secure-headers"]').checked=true;
+document.getElementById("btnAddCustom").onclick();
+// Dynamic editor
+show("pageDynamic"); globalThis.__bind.bindPage(); globalThis.__bind.bindDynamic();
+const dynRadio=document.querySelector('input[name="dynfile"][value="external-service.yml"]'); dynRadio.onchange();
+document.getElementById("dynEditor").value="http:\n  routers: {}\n";
+document.getElementById("btnDynSave").onclick();
+await new Promise(r=>setTimeout(r,50));
+console.log("POSTS",JSON.stringify(posts));
+if(posts.length!==4) { errs++; console.error("POST COUNT FAIL",posts.length); }
+const mids=posts.slice(0,3).map(p=>p.body.route.middlewares);
+if(mids[0].indexOf("xff2realip")<0 || mids[1].indexOf("my-waf")<0){ errs++; console.error("MIDDLEWARE PICK FAIL",JSON.stringify(mids)); }
+if(posts[3].path!=="/api/dynamic" || posts[3].body.file!=="external-service.yml"){ errs++; console.error("DYNAMIC POST FAIL"); }
+console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
+process.exit(errs?1:0);

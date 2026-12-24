@@ -437,9 +437,15 @@ def gen_middlewares(s):
             "        accessControlExposeHeaders:", '          - "*"',
             "        accessControlMaxAge: 100", "        addVaryHeader: true",
         ]
-    if as_bool(s["xff_fix_enabled"]):
+    # 逐路由引用的插件中间件也必须生成定义，否则 Traefik 热加载失败
+    referenced = set()
+    for r in s["routes"]:
+        if r.get("enabled") is not False:
+            for m in (r.get("middlewares") or []):
+                referenced.add(str(m).replace("@file", ""))
+    if as_bool(s["xff_fix_enabled"]) or "xff2realip" in referenced:
         lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-    if as_bool(s["waf_enabled"]):
+    if as_bool(s["waf_enabled"]) or "my-waf" in referenced:
         lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
     users = s["basic_auth_users"] or [{"user": "admin", "hash": "$2y$05$REPLACE_WITH_YOUR_htpasswd_OUTPUT"}]

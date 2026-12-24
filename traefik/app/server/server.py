@@ -7,8 +7,10 @@
 import json
 import os
 import re
+import shutil
 import socket
 import subprocess
+import time
 import sys
 import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -359,6 +361,45 @@ def appcenter_map(domain, port, path, url, mode):
     }
 
 
+DYNAMIC_NAME_RE = re.compile(r"^[A-Za-z0-9._-]+\.ya?ml$")
+
+
+def dynamic_files():
+    d = DATA / "dynamic"
+    out = []
+    for p in sorted(d.glob("*")) if d.is_dir() else []:
+        if not p.is_file() or not DYNAMIC_NAME_RE.fullmatch(p.name):
+            continue
+        out.append({"name": p.name, "size": p.stat().st_size,
+                    "mtime": int(p.stat().st_mtime), "generated": p.name.startswith("zz-generated-")})
+    return out
+
+
+def save_dynamic_file(name, content):
+    if not DYNAMIC_NAME_RE.fullmatch(name) or ".." in name:
+        raise ValueError("非法文件名（仅允许 .yml/.yaml）")
+    if name.startswith("zz-generated-"):
+        raise ValueError("zz-generated-* 由配置生成器覆盖，请改设置/路由或编辑 external-service.yml 等文件")
+    if not isinstance(content, str) or len(content) > 512 * 1024 or not content.strip():
+        raise ValueError("内容为空或超过 512KB")
+    if "\t" in content or "\r" in content:
+        raise ValueError("YAML 不允许 Tab 或 Windows 换行符")
+    d = DATA / "dynamic"
+    d.mkdir(parents=True, exist_ok=True)
+    target = (d / name).resolve()
+    if not str(target).startswith(str(d.resolve()) + os.sep):
+        raise ValueError("路径越界")
+    bak = DATA / "backups" / ("dynamic-edit-" + time.strftime("%Y%m%d-%H%M%S"))
+    if target.exists():
+        bak.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, bak / name)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(content, encoding="utf-8")
+    os.replace(tmp, target)
+    raw = traefik_rawdata()
+    return {"ok": True, "saved": name, "backup": str(bak) if target.exists() else "", "traefik": raw}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "TraefikFnosUI/2.1"
 
@@ -438,6 +479,7 @@ class Handler(BaseHTTPRequestHandler):
                 "state": state, "fnos": fnos, "traefik": raw, "docker": disc,
                 "certs": cert_info(), "alerts": alerts(state, fnos, raw, disc),
                 "proxies": proxies_summary(state, fnos, raw),
+                "available_middlewares": ["secure-headers", "basic-auth", "xff2realip", "my-waf"] + [p["name"] for p in state.get("middleware_profiles", [])],
                 "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
                            "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
                 "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + "/dashboard") if state.get("wizard_base_domain") else "",
@@ -458,6 +500,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, installed_apps(state))
         if rest == "/api/traefik":
             return self._send(200, traefik_rawdata())
+        if rest == "/api/dynamic":
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            fn = (q.get("file") or [""])[0]
+            if fn:
+                if not DYNAMIC_NAME_RE.fullmatch(fn):
+                    return self._send(400, {"error": "非法文件名"})
+                fp = DATA / "dynamic" / fn
+                return self._send(200, {"name": fn, "content": fp.read_text(encoding="utf-8") if fp.is_file() else "", "generated": fn.startswith("zz-generated-")})
+            return self._send(200, {"files": dynamic_files()})
         if rest == "/api/logs":
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             lines = min(max(int((q.get("lines") or ["200"])[0]), 1), 500)
@@ -580,6 +631,8 @@ class Handler(BaseHTTPRequestHandler):
                     state.update(preview["flags"])
                     return self._send(200, dict(regenerate(state), preview=preview))
                 return self._send(200, {"preview": preview})
+            if rest == "/api/dynamic":
+                return self._send(200, save_dynamic_file(str(body.get("file", "")), body.get("content", "")))
             if rest == "/api/reload":
                 return self._send(200, regenerate(state))
             return self._send(404, {"error": "Not Found"})
