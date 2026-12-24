@@ -1,4 +1,10 @@
 {
+    "api-scope": [
+        "trim.file.userAccess",
+        "trim.file.userAcl",
+        "trim.file.path",
+        "trim.system.getPlatformConfig"
+    ],
     "docker-project": {
         "projects": [
             {

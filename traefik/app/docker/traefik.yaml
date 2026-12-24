@@ -1,65 +1,68 @@
-# Traefik 静态配置（飞牛通用版）
-# 说明：
-#   - 入口 80(HTTP) / 443(HTTPS)，HTTPS 默认使用 Traefik 自动生成的自签证书。
-#   - 若选择「自有证书」：把 cert/key 放到数据目录 certificates/ 下，
-#     由 dynamic/middlewares.yml 中的 TLS Store 加载为默认证书。
-#   - 若选择「ACME(Let's Encrypt)」：路由在 dynamic 配置中声明
-#     `tls.certResolver: letsencrypt` 即可，下方 certificatesResolvers 已就绪。
-#     ACME_EMAIL / ACME_CASERVER 由 compose 环境变量注入（来自安装向导）。
-#     非 ACME 模式这两个变量为空，resolver 不会被任何路由引用，不影响启动。
-
+# Traefik 静态配置（飞牛通用版，由 config_callback 从包内拷到 /data）
+# 80/443 为数据面入口；8080 仅容器内用于 ping 与 /api/rawdata，不发布到宿主机。
 global:
-  checkNewVersion: false      # 内网环境无需检查更新
-  sendAnonymousUsage: false   # 关闭匿名用量上报
+  checkNewVersion: false
+  sendAnonymousUsage: false
 
 api:
   dashboard: true
-  insecure: true              # 飞牛桌面经 8080 端口内网直连 Dashboard（LAN 环境可接受）
+  insecure: false
+
+ping:
+  entryPoint: traefik
 
 entryPoints:
+  traefik:
+    address: ":8080"
   web:
     address: ":80"
-    # HTTP 入口；是否强制跳转 HTTPS 由动态配置 dynamic/redirect.yml 控制（「HTTPS Only」开关，向导生成）。
-  websecure:
-    address: ":443"
     forwardedHeaders:
-      # 信任以下网段的 X-Forwarded-*，使后端服务拿到真实客户端 IP。
       trustedIPs:
         - "127.0.0.1/32"
         - "::1/128"
         - "10.0.0.0/8"
         - "172.16.0.0/12"
         - "192.168.0.0/16"
-        - "fd00::/8"      # IPv6 唯一本地地址
-        - "fe80::/10"     # IPv6 链路本地地址
+        - "fd00::/8"
+        - "fe80::/10"
+  websecure:
+    address: ":443"
+    forwardedHeaders:
+      trustedIPs:
+        - "127.0.0.1/32"
+        - "::1/128"
+        - "10.0.0.0/8"
+        - "172.16.0.0/12"
+        - "172.18.0.0/16"
+        - "172.19.0.0/16"
+        - "192.168.0.0/16"
+        - "fd00::/8"
+        - "fe80::/10"
     http:
       middlewares:
-        - "secure-headers@file"   # 注入 iframe/CSP 头，飞牛桌面内嵌必需
-      tls: {}                      # 默认自签证书，开箱即用
+        - "secure-headers@file"
+      tls: {}
 
 certificatesResolvers:
   letsencrypt:
     acme:
       email: ${ACME_EMAIL:-admin@example.com}
       storage: /data/acme.json
-      # caServer 由 config_callback 按向导选择(prod/staging)填入 __ACME_CASERVER__ 占位符；
-      # 非 ACME 模式本 resolver 不被任何路由引用，此项不影响启动。
       caServer: __ACME_CASERVER__
-      # HTTP-01 挑战：使用 80 入口，需 80 端口对外可达（默认即如此）。
       httpChallenge:
         entryPoint: web
 
 providers:
   docker:
     endpoint: "unix:///var/run/docker.sock"
-    exposedByDefault: false        # 仅代理显式打 traefik.enable=true 标签的容器
-    network: trim-default          # 飞牛应用共享网络；取该网络 IP 作为后端地址，实现跨网段反代
+    exposedByDefault: false
+    network: trim-default
   file:
-    directory: "/data/dynamic"     # 动态配置目录（共享目录挂载为 /data，由向导生成 + 热加载）
+    directory: "/data/dynamic"
     watch: true
 
 log:
   level: INFO
-  filePath: "/data/traefik.log"    # 日志写入共享目录 /data
+  filePath: "/data/traefik.log"
 
 accessLog: true

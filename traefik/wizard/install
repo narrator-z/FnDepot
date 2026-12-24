@@ -9,8 +9,14 @@
         "initValue": "80",
         "helpText": "Traefik HTTP 入口在宿主机上监听的端口。FnOS 系统 Web 默认占用 5666/5667，因此 80 通常空闲；若被占用请改为其它端口（如 8088，注意不要与 Dashboard 的 8080 冲突）。",
         "rules": [
-          { "required": true, "message": "请输入 HTTP 端口" },
-          { "pattern": "^[0-9]+$", "message": "端口必须为数字" }
+          {
+            "required": true,
+            "message": "请输入 HTTP 端口"
+          },
+          {
+            "pattern": "^[0-9]+$",
+            "message": "端口必须为数字"
+          }
         ]
       },
       {
@@ -20,8 +26,14 @@
         "initValue": "443",
         "helpText": "Traefik HTTPS 入口在宿主机上监听的端口。若 443 被占用请改为其它端口（如 8443）。",
         "rules": [
-          { "required": true, "message": "请输入 HTTPS 端口" },
-          { "pattern": "^[0-9]+$", "message": "端口必须为数字" }
+          {
+            "required": true,
+            "message": "请输入 HTTPS 端口"
+          },
+          {
+            "pattern": "^[0-9]+$",
+            "message": "端口必须为数字"
+          }
         ]
       },
       {
@@ -31,8 +43,14 @@
         "initValue": "",
         "helpText": "你的公网/内网域名，例如 nas.example.com。将用于 TLS 证书(ACME 的 SAN)与反代路由的 Host 匹配；访问 https://你的域名 即反代到飞牛主页。",
         "rules": [
-          { "required": true, "message": "基础域名为必填项" },
-          { "pattern": "^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$", "message": "请输入合法域名，如 nas.example.com" }
+          {
+            "required": true,
+            "message": "基础域名为必填项"
+          },
+          {
+            "pattern": "^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
+            "message": "请输入合法域名，如 nas.example.com"
+          }
         ]
       },
       {
@@ -41,6 +59,27 @@
         "label": "时区",
         "initValue": "Asia/Shanghai",
         "helpText": "容器时区，影响日志时间显示。"
+      },
+      {
+        "type": "text",
+        "field": "domain_aliases",
+        "label": "别名域名（可选，逗号分隔）",
+        "initValue": "",
+        "helpText": "用于多域名 Host 规则，例如旧域名或备用域名。"
+      },
+      {
+        "type": "text",
+        "field": "fnos_http_port",
+        "label": "飞牛系统 HTTP 主入口端口",
+        "initValue": "5666",
+        "helpText": "安装时自动从飞牛系统配置读取实际值（本机常见 5666/16666，旧版 8000）；用于反代飞牛主页与证书中心校验。"
+      },
+      {
+        "type": "text",
+        "field": "fnos_https_port",
+        "label": "飞牛系统 HTTPS 主入口端口",
+        "initValue": "5667",
+        "helpText": "安装时自动从飞牛系统配置读取实际值（本机常见 5667/56667，旧版 8001）。"
       }
     ]
   },
@@ -51,13 +90,26 @@
         "type": "select",
         "field": "wizard_tls_mode",
         "label": "TLS 模式",
-        "initValue": "selfsigned",
+        "initValue": "fnos",
         "options": [
-          { "label": "自签证书（默认，开箱即用）", "value": "selfsigned" },
-          { "label": "自有证书（自己提供 cert/key）", "value": "custom" },
-          { "label": "Let's Encrypt (ACME 自动签发)", "value": "acme" }
+          {
+            "label": "飞牛证书中心直挂（推荐，只读挂载）",
+            "value": "fnos"
+          },
+          {
+            "label": "自签证书（默认，开箱即用）",
+            "value": "selfsigned"
+          },
+          {
+            "label": "自有证书（自己提供 cert/key）",
+            "value": "custom"
+          },
+          {
+            "label": "Let's Encrypt (ACME 自动签发)",
+            "value": "acme"
+          }
         ],
-        "helpText": "自签：Traefik 自动生成自签证书，浏览器会提示不受信任；自有证书：把 cert/key 放到数据目录 certificates/ 下；ACME：自动向 Let's Encrypt 申请可信证书（需 80 端口对外可达）。"
+        "helpText": "飞牛证书中心直挂：只读挂载证书目录进 Traefik 容器，续期后自动热加载；自有证书：上传 cert/key 到数据目录；ACME：自动向 Let's Encrypt 申请（需 80 对外可达）。"
       },
       {
         "type": "text",
@@ -86,10 +138,23 @@
         "label": "ACME 环境（ACME 模式）",
         "initValue": "prod",
         "options": [
-          { "label": "生产环境（推荐）", "value": "prod" },
-          { "label": "Staging（测试，限流宽松）", "value": "staging" }
+          {
+            "label": "生产环境（推荐）",
+            "value": "prod"
+          },
+          {
+            "label": "Staging（测试，限流宽松）",
+            "value": "staging"
+          }
         ],
         "helpText": "首次调试建议先用 Staging，避免触发 Let's Encrypt 频率限制；正式使用切回生产。"
+      },
+      {
+        "type": "text",
+        "field": "wizard_cert_host_dir",
+        "label": "飞牛证书挂载根目录",
+        "initValue": "/usr/trim/var/trim_connect/ssls",
+        "helpText": "以只读方式挂载到 Traefik 容器 /cert；飞牛证书中心权威目录默认 /usr/trim/var/trim_connect/ssls，若使用用户证书副本目录请改为实际路径（修改后需重启容器）。"
       }
     ]
   },
@@ -116,7 +181,10 @@
         "label": "Dashboard 账号",
         "initValue": "admin",
         "rules": [
-          { "required": true, "message": "请输入 Dashboard 账号" }
+          {
+            "required": true,
+            "message": "请输入 Dashboard 账号"
+          }
         ]
       },
       {
@@ -124,7 +192,10 @@
         "field": "wizard_dashboard_pass",
         "label": "Dashboard 密码",
         "rules": [
-          { "min": 6, "message": "密码至少 6 位" }
+          {
+            "min": 6,
+            "message": "密码至少 6 位"
+          }
         ]
       }
     ]

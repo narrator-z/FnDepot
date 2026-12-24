@@ -1,13 +1,54 @@
 {
     ".url": {
         "traefik.Application": {
-            "title": "traefik",
+            "title": "Traefik 反向代理",
             "icon": "images/icon_{0}.png",
-            "type": "url",
+            "type": "iframe",
             "protocol": "",
-            "port": "8080",
-            "url": "/",
-            "allUsers": false
+            "gatewayPrefix": "/app/traefik",
+            "gatewaySocket": "app.sock",
+            "url": "/app/traefik",
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly"
+            },
+            "feature": {
+                "app": {
+                    "navigationStyle": "default",
+                    "navigationBarTextStyle": "auto",
+                    "navigationBarBackgroundColor": "auto",
+                    "statusBarStyle": "default",
+                    "backgroundColor": "auto",
+                    "pageOrientation": "auto",
+                    "desktopMode": "auto",
+                    "hideCopyLink": false
+                }
+            }
+        },
+        "traefik.directory": {
+            "title": "Traefik 服务目录",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/traefik/dir",
+            "gatewaySocket": "app.sock",
+            "url": "/app/traefik/dir",
+            "allUsers": true,
+            "control": {
+                "accessPerm": "readonly"
+            },
+            "feature": {
+                "app": {
+                    "navigationStyle": "default",
+                    "navigationBarTextStyle": "auto",
+                    "navigationBarBackgroundColor": "auto",
+                    "statusBarStyle": "default",
+                    "backgroundColor": "auto",
+                    "pageOrientation": "auto",
+                    "desktopMode": "auto",
+                    "hideCopyLink": false
+                }
+            }
         }
     }
 }

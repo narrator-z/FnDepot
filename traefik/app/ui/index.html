@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Traefik 反向代理 · 飞牛管理</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div id="app">
+  <aside id="sidebar">
+    <div class="brand"><span class="logo">T</span><div><strong>Traefik</strong><small data-i18n="brandSub">飞牛反向代理</small></div></div>
+    <nav id="nav"></nav>
+    <div class="side-foot"><span id="ver">v2.0.0</span></div>
+  </aside>
+  <main>
+    <header id="topbar">
+      <div class="title-wrap"><h1 id="pageTitle"></h1><span id="badge" class="badge"></span></div>
+      <div class="top-actions">
+        <button id="btnRefresh" class="ghost" data-i18n="refresh">刷新</button>
+        <button id="btnSettings" class="ghost" data-i18n="fnosSettings">飞牛应用设置</button>
+      </div>
+    </header>
+    <div id="content" class="content"></div>
+  </main>
+</div>
+<div id="toast"></div>
+<script type="module" src="./app.js"></script>
+</body>
+</html>
