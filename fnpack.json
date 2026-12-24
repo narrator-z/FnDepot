@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "129.00KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.0.1/traefik_all.fpk",
+    "size": "135.96KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.1.1/traefik_all.fpk",
     "changelog": "修复 App Center 原生应用端口无法自动解析的问题（端口可手动填写）；其余同 2.1.0"
   },
   "moviepilot": {
