@@ -75,6 +75,54 @@ if compose and compose.is_file() and share:
             compose.write_text(text, encoding="utf-8")
     except OSError as e:
         print("compose 路径修正跳过: %s" % e, file=sys.stderr)
+
+# 安装/升级时 fnOS 可能先用未修补的 compose 创建容器（${TRIM_DATA_SHARE_PATHS}:/data 被改写为
+# <share>/data），随后才执行本回调。检查运行中容器的 /data 挂载，不对则用修补后的 compose 重建。
+import shutil, subprocess
+
+def _recreate_if_needed():
+    if not compose or not compose.is_file() or not share:
+        return
+    docker = shutil.which("docker") or "/usr/bin/docker"
+    if not os.path.exists(docker):
+        return
+    appdest_fixed = os.environ.get("TRIM_APPDEST") or str(compose.resolve().parent.parent)
+
+    def wrong(service):
+        try:
+            p = subprocess.run(
+                [docker, "inspect", service, "--format", "{{range .Mounts}}{{.Destination}}={{.Source}}\n{{end}}"],
+                capture_output=True, text=True, timeout=15,
+            )
+        except Exception:
+            return False
+        if p.returncode != 0:
+            return False  # 容器尚未创建：fnOS 之后会用已修补的 compose 启动
+        lines = [x.strip() for x in p.stdout.splitlines() if x.strip()]
+        return ("/data=" + share) not in lines
+
+    services = [s for s in ("traefik", "traefik-ui") if wrong(s)]
+    if not services:
+        return
+    env = dict(os.environ)
+    env.update({
+        "TRIM_APPDEST": appdest_fixed,
+        "TRIM_DATA_SHARE_PATHS": share,
+        "http_port": str(state.get("http_port") or env.get("http_port") or "80"),
+        "https_port": str(state.get("https_port") or env.get("https_port") or "443"),
+        "wizard_tz": str(state.get("wizard_tz") or "Asia/Shanghai"),
+        "wizard_acme_email": str(state.get("wizard_acme_email") or ""),
+        "wizard_cert_host_dir": str(state.get("wizard_cert_host_dir") or "/usr/trim/var/trim_connect/ssls"),
+    })
+    try:
+        subprocess.run(
+            [docker, "compose", "-p", "traefik", "-f", str(compose), "up", "-d", "--force-recreate"] + services,
+            env=env, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+        )
+    except Exception as e:
+        print("容器重建跳过: %s" % e, file=sys.stderr)
+
+_recreate_if_needed()
 PY
 
 python3 "${DIR}/generate_config.py"

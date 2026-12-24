@@ -1,5 +1,5 @@
 appname               = traefik
-version               = 2.2.2
+version               = 2.2.3
 display_name          = Traefik
 desc                  = 轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。
 source                = thirdparty
@@ -15,5 +15,5 @@ micro_app             = true
 disable_authorization_path = false
 desktop_uidir         = ui
 desktop_applaunchname = traefik.Application
-changelog             = 2.2.2 修复界面卡在「正在加载」（资源改用绝对路径，适配网关无尾斜杠 URL）；修复 CORS 头 YAML 缩进错误导致 Traefik 文件配置整体加载失败、飞牛主页反代 404；2.2.1 修复飞牛宿主桥握手卡住导致界面只剩静态按钮、点击无反应的问题（初始化不再阻塞并立即绑定按钮）；2.2.0 修复 App Center 页面 JS 崩溃；所有页面中间件改为可勾选标签并修复插件中间件热加载；新增 dynamic 动态配置文件查看/编辑/备份页；重排界面为卡片式布局；2.1.1 修复 App Center 原生应用端口手动填写；2.1.0 修复飞牛应用设置按钮报错与别名域名丢失；新增 App Center 已安装应用列表、Docker 自动发现交互、自定义反代、逐路由中间件、总览全量代理；网络统一 trim-default；支持单域名/泛域名与 HostSNI 与飞牛主页一致；2.0.1 修复本机安装 UI 启动与飞牛主页反代
+changelog             = 2.2.3 修复升级后 Traefik 容器数据目录挂载错误（/data 被改写为 <share>/data）导致管理 API 暂不可用，升级/配置回调自动核对并重建；2.2.2 修复界面卡在「正在加载」（资源改用绝对路径，适配网关无尾斜杠 URL）；修复 CORS 头 YAML 缩进错误导致 Traefik 文件配置整体加载失败、飞牛主页反代 404；2.2.1 修复飞牛宿主桥握手卡住导致界面只剩静态按钮、点击无反应的问题（初始化不再阻塞并立即绑定按钮）；2.2.0 修复 App Center 页面 JS 崩溃；所有页面中间件改为可勾选标签并修复插件中间件热加载；新增 dynamic 动态配置文件查看/编辑/备份页；重排界面为卡片式布局；2.1.1 修复 App Center 原生应用端口手动填写；2.1.0 修复飞牛应用设置按钮报错与别名域名丢失；新增 App Center 已安装应用列表、Docker 自动发现交互、自定义反代、逐路由中间件、总览全量代理；网络统一 trim-default；支持单域名/泛域名与 HostSNI 与飞牛主页一致；2.0.1 修复本机安装 UI 启动与飞牛主页反代
 install_dep_apps      =
