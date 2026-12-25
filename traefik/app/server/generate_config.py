@@ -483,11 +483,16 @@ def gen_wildcard(s):
         parts.append("HostRegexp(" + BT + "{sub:[a-z0-9-]+}." + rb + BT + ")")
         parts.append("Host(" + BT + b + BT + ")")
     rule = " || ".join(parts)
-    return [
-        "# 泛域名兜底路由 —— 由统一生成器产出", "http:", "  routers:", "    wildcard-catchall:",
-        "      entryPoints: [websecure]", "      rule: " + q(rule),
-        "      service: fnos-system-https", "      middlewares:", "        - global-security@file",
-    ] + route_tls(s) + ["      priority: 1"]
+    head = ["# 泛域名兜底路由 —— 由统一生成器产出", "http:", "  routers:"]
+    mids = ["      service: fnos-system-https", "      middlewares:", "        - global-security@file"]
+    tail = ["      priority: 1"]
+    if as_bool(s["wizard_https_only"], True):
+        return head + ["    wildcard-catchall:", "      entryPoints: [websecure]", "      rule: " + q(rule)] + mids + route_tls(s) + tail
+    if s["wizard_tls_mode"] == "acme":
+        r1 = ["    wildcard-catchall:", "      entryPoints: [web]", "      rule: " + q(rule)] + mids + tail
+        r2 = ["    wildcard-catchall-secure:", "      entryPoints: [websecure]", "      rule: " + q(rule)] + mids + route_tls(s) + tail
+        return head + r1 + r2
+    return head + ["    wildcard-catchall:", "      entryPoints: [web, websecure]", "      rule: " + q(rule)] + mids + tail
 
 
 def gen_redirect(s):
@@ -495,7 +500,7 @@ def gen_redirect(s):
     if as_bool(s["wizard_https_only"], True):
         lines += ["  routers:", "    http-to-https:",
                   "      entryPoints: [web]", "      rule: " + q("HostRegexp(" + BT + ".*" + BT + ")"),
-                  "      middlewares: [redirect-to-https@file]", "      service: dummy-svc", "      priority: 2",
+                  "      middlewares: [redirect-to-https@file]", "      service: dummy-svc", "      priority: 10000",
                   "  services:", "    dummy-svc:", "      loadBalancer:", "        servers:",
                   "          - url: " + q("http://127.0.0.1:65535")]
     mids = []
@@ -513,7 +518,7 @@ def gen_redirect(s):
 
 
 def gen_tls(s):
-    lines = ["# TLS 存储与选项 —— 由统一生成器产出"]
+    lines = ["# TLS 存储与选项 —— 由统一生成器产出", "tls:"]
     mode = s["wizard_tls_mode"]
     cert_file = key_file = ""
     if mode == "fnos":
@@ -528,7 +533,7 @@ def gen_tls(s):
         cert_file = "/data/certificates/" + s["wizard_cert_file"]
         key_file = "/data/certificates/" + s["wizard_key_file"]
     if cert_file and key_file:
-        lines += ["tls:", "  stores:", "    default:", "      defaultCertificate:",
+        lines += ["  stores:", "    default:", "      defaultCertificate:",
                   "        certFile: " + q(cert_file), "        keyFile: " + q(key_file)]
     elif mode == "acme":
         lines += ["# ACME 证书由 certificatesResolvers.letsencrypt 按路由 certResolver 签发"]
@@ -656,13 +661,12 @@ def gen_routes(s):
     if not active:
         return []
     lines = ["# 统一路由表（App Center / Docker / 自定义）—— 由统一生成器产出", "http:", "  routers:"]
+    https_only = as_bool(s["wizard_https_only"], True)
+    is_acme = s["wizard_tls_mode"] == "acme"
     for r in active:
         name = r["name"]
-        lines += ["    " + name + ":", "      entryPoints: [" + ", ".join(r.get("entrypoints") or ["websecure"]) + "]",
-                  "      rule: " + q(host_rule(expand_domains(r.get("domains") or [], s), str(r.get("path_prefix", "")))),
-                  "      service: " + name + "-svc"]
+        rule_q = q(host_rule(expand_domains(r.get("domains") or [], s), str(r.get("path_prefix", ""))))
         mids = []
-        # 全局安全组（响应头/CORS/xff-fix）默认应用到所有 HTTP 路由；逐路由取消勾选才会关掉
         if not r.get("no_default_headers"):
             mids.append("global-security@file")
         if r.get("strip_prefix") and r.get("path_prefix"):
@@ -674,11 +678,23 @@ def gen_routes(s):
             full = base_m + "@file"
             if full not in mids:
                 mids.append(full)
-        if mids:
-            lines += ["      middlewares:"] + ["        - " + m for m in mids]
-        if r.get("tls", True) and "websecure" in (r.get("entrypoints") or ["websecure"]):
-            lines += route_tls(s)
-        lines += ["      priority: " + str(r.get("priority", 10)), ""]
+        mid_lines = (["      middlewares:"] + ["        - " + m for m in mids]) if mids else []
+        prio_line = ["      priority: " + str(r.get("priority", 10)), ""]
+        if https_only:
+            eps = [e for e in (r.get("entrypoints") or ["websecure"]) if e != "web"] or ["websecure"]
+            lines += ["    " + name + ":", "      entryPoints: [" + ", ".join(eps) + "]", "      rule: " + rule_q, "      service: " + name + "-svc"]
+            lines += mid_lines
+            if r.get("tls", True) and "websecure" in eps:
+                lines += route_tls(s)
+            lines += prio_line
+        elif is_acme:
+            lines += ["    " + name + ":", "      entryPoints: [web]", "      rule: " + rule_q, "      service: " + name + "-svc"]
+            lines += mid_lines + prio_line
+            lines += ["    " + name + "-secure:", "      entryPoints: [websecure]", "      rule: " + rule_q, "      service: " + name + "-svc"]
+            lines += mid_lines + route_tls(s) + prio_line
+        else:
+            lines += ["    " + name + ":", "      entryPoints: [web, websecure]", "      rule: " + rule_q, "      service: " + name + "-svc"]
+            lines += mid_lines + prio_line
     lines += ["  services:"]
     for r in active:
         name = r["name"]
@@ -729,6 +745,10 @@ def sync_static(pkg_docker, data_dir, s):
         text = src.read_text(encoding="utf-8")
         caserver = "https://acme-staging-v02.api.letsencrypt.org/directory" if s["wizard_acme_ca"] == "staging" else "https://acme-v02.api.letsencrypt.org/directory"
         text = text.replace("__ACME_CASERVER__", caserver)
+        if "# __DEFAULT_TRANSPORT__" in text:
+            dt_lines = ["serversTransport:", "  minVersion: " + s["tls_min_version"], "  curvePreferences:"]
+            dt_lines += ["    - " + c for c in s["tls_curves"]]
+            text = text.replace("# __DEFAULT_TRANSPORT__", chr(10).join(dt_lines))
         if s["trusted_ips"]:
             pattern = re.compile(r"(  websecure:\n(?:.*\n)*?      trustedIPs:\n)((?:        - .*\n)+)")
             repl = lambda m: m.group(1) + "".join("        - " + q(x) + "\n" for x in s["trusted_ips"])

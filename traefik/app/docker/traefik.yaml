@@ -57,6 +57,7 @@ certificatesResolvers:
       httpChallenge:
         entryPoint: web
 
+# __DEFAULT_TRANSPORT__
 providers:
   docker:
     endpoint: "unix:///var/run/docker.sock"

@@ -321,6 +321,7 @@ function pageEntry() {
     '<label class="check"><input type="checkbox" id="wizard_wildcard" ' + (cfg.wizard_wildcard === "true" || cfg.wizard_wildcard === true ? "checked" : "") + '> 启用泛域名兜底（*.' + esc(cfg.wizard_base_domain || dom.base) + '，ACME HTTP-01 不支持）</label>' +
     '<label class="check"><input type="checkbox" id="fnos_proxy_enabled" ' + (cfg.fnos_proxy_enabled !== "false" ? "checked" : "") + '> 生成飞牛系统主页反代</label>' +
     '<label class="check"><input type="checkbox" id="wizard_https_only" ' + (cfg.wizard_https_only === "true" ? "checked" : "") + '> 启用 HTTPS Only</label>' +
+    '<p class="sub">关闭时 HTTP 与 HTTPS 都直接反代（不跳转）；开启时 HTTP 一律跳转 HTTPS。</p>' +
     '<h3>端口与转发</h3><div class="row">' +
     fld("http_port", "Traefik HTTP 端口", cfg.http_port) + fld("https_port", "Traefik HTTPS 端口", cfg.https_port) +
     fld("fnos_http_port", "飞牛 HTTP 上游端口", cfg.fnos_http_port || fnos.http_port) +
@@ -331,6 +332,7 @@ function pageEntry() {
         '<option value="' + v + '" ' + ((cfg.tls_min_version || "VersionTLS11") === v ? "selected" : "") + '>' + l + '</option>').join("") +
       '</select></div>' + '</div>' +
     '<p class="sub">TCP 透传 HostSNI 预览：<code>' + esc(cfg.wizard_fnos_host || dom.fnos_host) + '</code></p>' +
+    '<p class="sub">TLS 最低版本默认兼容旧客户端；日志中 post-quantum（后量子）WRN 为 Traefik 3.8 提示性告警，非故障，不影响正常使用。</p>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>';
 }
 function pageCerts() {

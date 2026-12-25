@@ -25,9 +25,10 @@
   - `config_callback` 将向导与「运行设置」环境变量合并进 `state.json`（其中 `domain_aliases` 文本框的逗号/换行分隔字符串自动转为数组），并原子写入 `docker/.env` 固定 `http_port`、`https_port`、`wizard_cert_host_dir`、`wizard_tz`、`wizard_acme_email`，防止后续 `docker-project` 启动或重建时端口回落到默认 80/443。
   - 基础域名允许暂时留空，生成器仍产出可启动的最小配置，界面提示补填。
 - **别名域名全覆盖**：与基础域名同级的别名作为等价替代域名，自动展开到所有路由、飞牛主页、泛域名、Dashboard 与 TCP `HostSNI`，路径前缀规则用括号保证优先级正确。
+- **HTTPS Only 双协议开关**：关闭「HTTPS Only（Traefik）」时，所有 HTTP 反代路由（自定义 / Docker / App Center / 泛域名）同时监听 `web` 与 `websecure` 并直接反代后端，HTTP 不跳转；开启时由 `http-to-https`（优先级 10000）统一 301 跳转到 HTTPS 入口。Dashboard 链接使用不带 `/dashboard` 的根地址，访问后自动 301 跳转进入控制台。
 - **飞牛主页反代上游自动选择**：直接读取飞牛网关配置（`network_gateway_setting.conf`）：当「强制 HTTPS」关闭且 HTTP 主入口可用时，`fnos-system-http`（web）与 `fnos-system-https`（websecure，终止于 Traefik TLS）都直接反代到 `http://host.docker.internal:<HTTP主入口端口>`，不再经 HTTPS 后端二次跳转；仅当 HTTP 被禁用（`schema.http` 缺失/无端口）或「强制 HTTPS」开启时，才反代到 `https://host.docker.internal:<HTTPS主入口端口>`（带 `fnos-skip-tls` 传输）。总览页目标地址同步显示实际所选上游。
-- **TLS 最低版本可选**：入口页下拉选择 TLS 1.0 / 1.1 / 1.2 / 1.3，默认 `VersionTLS11`；曲线默认后量子优先列表。
-- **远程 Dashboard**：访问地址带实际 HTTPS 入口端口（如 `https://traefik.example.com:50443/dashboard`）；路由覆盖 `/dashboard` 与 `/api`，根路径 `/` 自动 301 跳转 `/dashboard/`，别名域名同样生效；密码哈希使用 Python `crypt` bcrypt 或 openssl apr1（不依赖容器内 openssl 二进制）。
+- **TLS 最低版本与 PQ 告警说明**：入口页下拉选择 TLS 1.0 / 1.1 / 1.2 / 1.3，默认 `VersionTLS11`；曲线默认混合列表（兼顾普通客户端与后量子）。`tls.options.default` 与静态默认 `serversTransport` 均同步所选最低版本和曲线。只要仍兼容 TLS 1.1/1.2 或非纯 MLKEM 曲线，Traefik 3.8 日志就会打印 `post-quantum` WRN 提示（提示信息非 ERR 故障；若强行只保留 MLKEM 曲线，不支持混合后量子握手的普通客户端会直接 TLS 握手失败，因此不建议强切）。
+- **远程 Dashboard**：访问地址带实际 HTTPS 入口端口（如 `https://traefik.example.com:50443`）；路由覆盖 `/dashboard` 与 `/api`，根路径 `/` 自动 301 跳转 `/dashboard/`，别名域名同样生效；密码哈希使用 Python `crypt` bcrypt 或 openssl apr1（不依赖容器内 openssl 二进制）。
 
 ## 交互与界面
 
@@ -131,6 +132,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.9
+- 当前版本：2.3.10
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

@@ -218,7 +218,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.9' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    assert c == 200 and b'v2.3.10' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/traefik/' + f, admin=False)
         assert c == 200, (f, c)
@@ -467,6 +467,7 @@ def t_dynamic_import_misc():
     c, ov = req('GET', '/app/traefik/api/overview')
     assert c == 200 and ov['traefik']['ok'] is True and ov['docker']['ok'] is True
     assert any(p['id'] == 'fnos' for p in ov['proxies']), ov['proxies']
+    assert ov.get('dashboardUrl', '') and not ov['dashboardUrl'].endswith('/dashboard'), ov.get('dashboardUrl')
 
     c, rs = req('POST', '/app/traefik/api/restart', body={})
     assert c == 200 and rs.get('restarted') is True, (c, rs)
@@ -537,11 +538,11 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.9' in mtext
+    assert 'version               = 2.3.10' in mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.9' in idx
+    assert 'v2.3.10' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:
@@ -590,6 +591,32 @@ def t_fnos_upstream_and_guard():
     assert server._plugin_guard_check() is False
 check('fnOS upstream scheme selection + WAF plugin failure self-heal', t_fnos_upstream_and_guard)
 
+def t_https_only_dual_and_pq():
+    rt = {'id': 'cu-dual1', 'name': 'dualone', 'source': 'custom', 'enabled': True, 'subdomain': 'dualone',
+          'domains': ['dual.example.com'], 'path_prefix': '', 'strip_prefix': False,
+          'target': 'http://192.0.2.60:8080', 'entrypoints': ['websecure'], 'tls': True, 'priority': 10, 'middlewares': []}
+    assert req('POST', '/app/traefik/api/routes', body={'route': rt})[0] == 200
+    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'false'})[0] == 200
+    ry_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']['dualone']
+    assert ry_off['entryPoints'] == ['web', 'websecure'], ry_off
+    assert 'tls' not in ry_off, ry_off
+    rd_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-redirect.yml').read_text())
+    assert 'http-to-https' not in ((rd_off.get('http') or {}).get('routers') or {}), rd_off
+    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'true'})[0] == 200
+    ry_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']['dualone']
+    assert ry_on['entryPoints'] == ['websecure'] and 'tls' in ry_on, ry_on
+    rd_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-redirect.yml').read_text())['http']['routers']['http-to-https']
+    assert rd_on['priority'] == 10000 and 'redirect-to-https@file' in rd_on['middlewares'], rd_on
+    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'false', 'wizard_tls_mode': 'acme', 'wizard_acme_email': 'a@example.com'})[0] == 200
+    rts_acme = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']
+    assert rts_acme['dualone']['entryPoints'] == ['web'] and rts_acme['dualone-secure']['entryPoints'] == ['websecure'], rts_acme['dualone']
+    assert req('POST', '/app/traefik/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
+    assert req('POST', '/app/traefik/api/config', body={'tls_min_version': 'VersionTLS12'})[0] == 200
+    td = yaml.safe_load((ROOT / 'data/traefik.yaml').read_text())
+    assert td['serversTransport']['minVersion'] == 'VersionTLS12', td['serversTransport']
+    assert req('POST', '/app/traefik/api/config', body={'tls_min_version': 'VersionTLS11'})[0] == 200
+    assert req('POST', '/app/traefik/api/routes/delete', body={'id': 'cu-dual1'})[0] == 200
+check('HTTPS Only off dual proxy / on redirect + PQ transport sync', t_https_only_dual_and_pq)
 srv.shutdown()
 fake_docker.shutdown()
 shutil.rmtree(ROOT, ignore_errors=True)

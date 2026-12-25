@@ -823,7 +823,7 @@ class Handler(BaseHTTPRequestHandler):
                 "available_middlewares": ["global-security", "basic-auth", "strip-xff"] + [p["name"] for p in state.get("middleware_profiles", [])],
                 "domain": {"base": state.get("wizard_base_domain", ""), "fnos_host": state.get("wizard_fnos_host", ""),
                            "aliases": state.get("domain_aliases", []), "wildcard": gen.as_bool(state.get("wizard_wildcard"))},
-                "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + ":" + str(state.get("https_port") or "443") + "/dashboard") if state.get("wizard_base_domain") else "",
+                "dashboardUrl": ("https://traefik." + state["wizard_base_domain"] + ":" + str(state.get("https_port") or "443")) if state.get("wizard_base_domain") else "",
             })
         if rest == "/api/config":
             ok, msg = self._require_admin(ctx, read_only)
