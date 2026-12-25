@@ -10,8 +10,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "134.17KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.3/traefik_all.fpk",
+    "size": "133.70KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.4/traefik_all.fpk",
     "changelog": "修复更新后数据挂载被改写为 <share>/data 导致配置显示为空、管理 API 不可用；基础域名为空时不再阻断配置生成与重启；回调与启动自检强制修复挂载；默认配置/示例/文档去除真实域名与信息，改用 example.com / 192.0.2.x 占位"
   },
   "moviepilot": {
