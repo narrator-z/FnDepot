@@ -24,7 +24,7 @@
 
 | 应用 | 目录 | 版本 | 说明 | 状态 |
 |------|------|------|------|------|
-| **Traefik 反向代理** | `traefik/` | 1.1.1 | 轻量级反向代理 / 负载均衡，标准 80/443 入口，支持自签 / 自有证书 / Let's Encrypt (ACME) 三种 TLS 模式 | 🚧 **未完成，功能不完善，暂不推荐使用** |
+| **Traefik 反向代理** | `traefik/` | 2.3.6 | 轻量级反向代理 / 负载均衡，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
 
@@ -94,22 +94,18 @@ appcenter-cli manual-install enable
 
 ## 各应用安装要点
 
-### Traefik 反向代理（🚧 未完成）
-
-> 当前处于**开发未完成**状态：功能不完善，安装后能否正常使用尚未验证，设计仍在调整中。
-> **建议暂时不要安装**，也不要用在需要稳定运行的场景。详见下方「已知问题」。
-> 后续实现稳定后会更新此处状态说明。
+### Traefik 反向代理
 
 | 项目 | 值 |
 |------|-----|
-| Dashboard 端口 | `8080`（飞牛桌面入口，内网直连） |
-| 反代入口 | HTTP `80` / HTTPS `443`（可在向导中修改） |
-| TLS 模式 | 自签证书（默认）/ 自有证书 / Let's Encrypt (ACME) |
+| 管理入口 | 飞牛桌面「Traefik」图标（统一网关 `/app/traefik`）；原生 Dashboard 为 `https://traefik.<基础域名>:<https_port>/dashboard`（需在「中间件」页开启） |
+| 反代入口 | 默认 HTTP `80` / HTTPS `443`（可在安装向导或「运行设置」中修改，端口冲突会提示） |
+| TLS 模式 | 飞牛证书中心直挂（`fnos`）/ 自有证书（`custom`）/ Let's Encrypt ACME（`acme`）/ 自签（`selfsigned`） |
+| 数据持久化 | 共享目录 `/vol*/@appshare/traefik` 挂载到容器 `/data`（`state.json`、动态配置、证书与备份） |
+| 作者 / 开发者 | narrator-z |
 | 类型 | Docker（`isdocker = true`） |
 
 完整的端口、TLS 模式、反代 Docker 应用 / 本机服务 / 局域网设备、自有证书、HTTPS Only 开关等说明，请见 **[`traefik/README.md`](traefik/README.md)**。
-
-> 注意：`traefik/README.md` 部分内容与当前实现不一致（版本号、向导字段名等），见本文档「已知问题」一节的说明。
 
 ### MoviePilot
 
@@ -227,21 +223,14 @@ bash scripts/build_fpk.sh chat2api chat2api all
 
 ## 已知问题
 
-### 1. Traefik 开发未完成，暂不推荐使用
+### 1. Traefik 首次启动依赖外网拉取镜像与插件
 
-`traefik` 目前处于**开发未完成**状态，功能不完善，安装与使用流程尚未验证通过，设计仍在调整。历史尝试中曾出现安装报错（错误码 **16001** / **10266**），该问题是否已解决**未经验证**。
+`traefik` 使用 `traefik:latest` 镜像，`traefik-ui` 使用 `python:3.12-alpine` 镜像；静态配置中启用了 `coraza-http-wasm-traefik` 与 `xff-fix` 两个插件，容器每次重建后会从 GitHub 拉取插件并缓存于容器层。若 NAS 访问 Docker Hub / GitHub 受限，请先在 Docker 设置中配置镜像加速并确保 GitHub 可达，首次启动就绪可能需要数十秒。
 
-因此：
+### 2. Traefik 端口冲突与泛域名证书限制
 
-- 建议**暂时不要安装**，尤其不要用于生产环境或承载关键流量；
-- `traefik/README.md` 描述的部分能力属于**设计目标**，不代表当前实现可用的功能；
-- 该应用的状态与文档会在实现稳定后一并更新。
-
-### 2. `traefik/README.md` 与当前实现不一致
-
-`traefik/README.md` 描述的是**设计目标与规划中的用法**，不是已实现并验证的功能。它与当前 `manifest` / `wizard/` 存在多处不一致（版本号停留在 1.1.0、向导字段名与实际不符、部分配置项在代码中并不存在等）。
-
-请以 `manifest` 与 `wizard/` 下的定义为唯一事实来源；该文档会在 traefik 实现稳定后重写。
+- 若将入口改为与飞牛主入口（常见 `5666`/`5667` 或 `16666`/`56667`）相同的端口，或 HTTP 与 HTTPS 入口设为同一端口，界面会告警且保存校验拒绝。
+- ACME 使用 HTTP-01 挑战且不支持泛域名证书：泛域名兜底（`*.基础域名`）搭配 ACME 会被拒绝保存，请改用飞牛证书中心直挂或自有泛域名证书。
 
 ### 3. Chat2API 管理界面白屏（已修复）
 

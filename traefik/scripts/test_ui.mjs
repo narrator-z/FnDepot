@@ -113,7 +113,7 @@ const data={
     available_middlewares:["global-security","basic-auth","strip-xff"]},
   "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
-  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.example.com`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,compose_project:"webstack",label_routes:[]}]},
+  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.example.com`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,label_routes:[],compose_project:"webstack"},{name:"other2",image:"nginx",networks:["trim-default"],ports:[{private:9000,public:19000}],recommended_target:"http://other2:9000",proxy_route:{id:"dk-other2",enabled:true},label_routes:[],compose_project:"webstack"},{name:"solo-app",image:"alpine",networks:["trim-default"],ports:[{private:3000}],recommended_target:"http://host.docker.internal:3000",proxy_route:null,label_routes:[],compose_project:"solo"}]},
   "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
   "/api/dynamic?file=external-service.yml":{name:"external-service.yml",content:"http:\n  routers: {}",generated:false},
   "/api/logs?lines=300":{lines:["level=info msg=ready"]},
@@ -179,14 +179,20 @@ if(!ovHtml.includes('target="_blank"')) { errs++; console.error("LINK TARGET FAI
 show("pageDocker"); const dkHtml=document.getElementById("content").innerHTML;
 if(dkHtml.includes("compose 项目：")) { errs++; console.error("DOCKER GROUP PREFIX FAIL"); }
 if(!dkHtml.includes("group-wrap") || !dkHtml.includes("grpToggle")) { errs++; console.error("DOCKER GROUP CONTROL FAIL"); }
+const hdrOf = g => { const seg = dkHtml.split('id="grpWrap_' + g + '"')[1] || ""; return seg.split("item-list")[0]; };
+const hNotify = hdrOf("notify"), hWeb = hdrOf("webstack"), hSolo = hdrOf("solo");
+if(!hNotify.includes("已代理") || !hNotify.includes("端口：12380")) { errs++; console.error("DOCKER GRP NOTIFY SUMMARY FAIL", hNotify); }
+if(!hWeb.includes("已代理") || !hWeb.includes("端口：8080, 19000")) { errs++; console.error("DOCKER GRP WEB SUMMARY FAIL", hWeb); }
+if(!hSolo.includes("未代理") || !hSolo.includes("端口：3000")) { errs++; console.error("DOCKER GRP SOLO SUMMARY FAIL", hSolo); }
 show("pageDocker"); globalThis.__bind.bindDocker();
-const gw0=byClass["group-wrap"][0], tg0=byClass.grpToggle && byClass.grpToggle[0];
+const gw0 = ids["grpWrap_webstack"], tg0 = ids["grpToggle_webstack"];
 if(!gw0 || !tg0) { errs++; console.error("DOCKER GROUP ELEM FAIL"); }
 else {
+  if(!gw0.classList.contains("collapsed")) { errs++; console.error("DOCKER GROUP NOT DEFAULT COLLAPSED"); }
   tg0.onclick();
-  if(!gw0.classList.contains("collapsed") || tg0.textContent!=="展开") { errs++; console.error("DOCKER COLLAPSE ON FAIL"); }
+  if(gw0.classList.contains("collapsed") || tg0.textContent!=="收起") { errs++; console.error("DOCKER EXPAND FAIL"); }
   tg0.onclick();
-  if(gw0.classList.contains("collapsed") || tg0.textContent!=="收起") { errs++; console.error("DOCKER COLLAPSE OFF FAIL"); }
+  if(!gw0.classList.contains("collapsed") || tg0.textContent!=="展开") { errs++; console.error("DOCKER COLLAPSE BACK FAIL"); }
 }
 show("pageCerts"); globalThis.__bind.bindCerts();
 const tlsChips=byClass["tls-chip"]||[];

@@ -422,11 +422,24 @@ function pageDocker() {
     '<p class="sub">按 Docker Compose 项目分组。包含通过 <code>traefik.enable</code> 标签启用的容器（' + labelCount + ' 个，已由 Docker provider 直接生效，无需在此重复建文件路由）。其余容器统一走 trim-default 网络：同网络用容器名直连，其他用 host.docker.internal。</p>' +
     '<div class="row"><input id="filterDocker" class="filterInput" placeholder="筛选 compose / 容器 / 镜像 / 标签规则…" value="' + esc(dockFilter) + '"></div>' +
     '<div id="dkList">' + (dock.length ? keys.map(g =>
-      '<div class="group-wrap" id="grpWrap_' + esc(String(g || "ungrouped").toLowerCase()) + '" data-group="' + esc(String(g || "ungrouped").toLowerCase()) + '">' +
-      '<div class="group-title"><span>' + esc(g || "未分组 / 独立容器") + '</span>' +
-      '<span class="badge">' + groups[g].length + '</span>' +
-      '<button class="ghost sm grpToggle" id="grpToggle_' + esc(String(g || "ungrouped").toLowerCase()) + '">收起</button></div>' +
-      '<div class="item-list">' + groups[g].map(renderItem).join("") + '</div></div>'
+      (() => {
+        const items = groups[g] || [];
+        const pmap = {};
+        let anyProxy = false;
+        items.forEach(c => {
+          if ((c.proxy_route && c.proxy_route.enabled) || c.label_routed) anyProxy = true;
+          (c.ports || []).forEach(p => { const n = Number(p.public || p.private); if (n > 0) pmap[n] = true; });
+        });
+        const pnums = Object.keys(pmap).map(Number).sort((a, b) => a - b);
+        const gid = esc(String(g || "ungrouped").toLowerCase());
+        return '<div class="group-wrap collapsed" id="grpWrap_' + gid + '" data-group="' + gid + '">' +
+          '<div class="group-title"><span>' + esc(g || "未分组 / 独立容器") + '</span>' +
+          '<span class="badge">' + items.length + '</span>' +
+          '<span class="meta grp-ports">端口：' + esc(pnums.length ? pnums.join(", ") : "无") + '</span>' +
+          '<span class="badge ' + (anyProxy ? "ok" : "") + '">' + (anyProxy ? "已代理" : "未代理") + '</span>' +
+          '<button class="ghost sm grpToggle" id="grpToggle_' + gid + '">展开</button></div>' +
+          '<div class="item-list">' + items.map(renderItem).join("") + '</div></div>';
+      })()
     ).join("") : '<div class="muted">无容器</div>') + '</div></div>';
 }
 function pageCustom() {

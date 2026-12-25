@@ -32,6 +32,11 @@ for k in wizard_keys:
     if v not in (None, ""):
         state[k] = v
 
+# 运行设置中 domain_aliases 是文本输入（逗号/换行分隔），state 中必须是数组
+if "domain_aliases" in os.environ:
+    raw = os.environ.get("domain_aliases") or ""
+    state["domain_aliases"] = [x.strip() for x in raw.replace("\n", ",").split(",") if x.strip()]
+
 def load_json(path):
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
@@ -85,6 +90,26 @@ if compose and compose.is_file() and share:
     except OSError as e:
         print("compose 路径修正跳过: %s" % e, file=sys.stderr)
 
+# 写入 docker/.env：确保后续 fnOS / dockermgr 启动 docker-project 时端口、证书目录、时区不回落到默认值
+def _clean_env(v):
+    return str(v or "").replace("\n", "").replace("\r", "").strip()
+
+if compose and compose.is_file() and appdest:
+    env_lines = [
+        "http_port=" + _clean_env(state.get("http_port") or "80"),
+        "https_port=" + _clean_env(state.get("https_port") or "443"),
+        "wizard_tz=" + _clean_env(state.get("wizard_tz") or "Asia/Shanghai"),
+        "wizard_acme_email=" + _clean_env(state.get("wizard_acme_email")),
+        "wizard_cert_host_dir=" + _clean_env(state.get("wizard_cert_host_dir") or "/usr/trim/var/trim_connect/ssls"),
+    ]
+    env_file = compose.parent / ".env"
+    try:
+        tmp_env = env_file.with_suffix(".tmp")
+        tmp_env.write_text("\n".join(env_lines) + "\n", encoding="utf-8")
+        os.replace(tmp_env, env_file)
+    except OSError as e:
+        print("docker/.env 写入跳过: %s" % e, file=sys.stderr)
+
 # 安装/升级时 fnOS 可能先用未修补的 compose 创建容器（${TRIM_DATA_SHARE_PATHS}:/data 被改写为
 # <share>/data），随后才执行本回调。只要 compose 被修补过，就强制重建两个服务（容器尚未创建也直接创建），
 # 避免"先创建错挂载、回调没重建"导致数据目录读不到、配置显示为空。
@@ -127,10 +152,19 @@ def _recreate_if_needed():
         "wizard_cert_host_dir": str(state.get("wizard_cert_host_dir") or "/usr/trim/var/trim_connect/ssls"),
     })
     try:
-        subprocess.run(
+        p = subprocess.run(
             [docker, "compose", "-p", "traefik", "-f", str(compose), "up", "-d", "--force-recreate"] + services,
-            env=env, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            env=env, timeout=120, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
         )
+        if p.returncode != 0:
+            msg = "容器重建失败(非零退出 %d): %s" % (p.returncode, (p.stderr or "").strip()[:500])
+            print(msg, file=sys.stderr)
+            logf = os.environ.get("TRIM_TEMP_LOGFILE")
+            if logf:
+                try:
+                    with open(logf, "a", encoding="utf-8") as f: f.write(msg + "\n")
+                except OSError:
+                    pass
     except Exception as e:
         print("容器重建跳过: %s" % e, file=sys.stderr)
 

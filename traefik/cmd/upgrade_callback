@@ -3,4 +3,3 @@
 ### This script is called after the user upgrades the application.
 ### 升级时 fnOS 可能先用包内 compose 启动容器；再次执行配置回调以修补挂载并重建挂载错误的容器。
 bash "$(dirname "$0")/config_callback"
-exit 0

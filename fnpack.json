@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik",
     "platform": "all",
-    "version": "2.3.5",
+    "version": "2.3.6",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -11,8 +11,8 @@
     "install_type": "系统空间",
     "isdocker": "true",
     "size": "134.08KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.5/traefik_all.fpk",
-    "changelog": "修复可信 IP（trusted_ips）保存时报类型错误；修复证书页 TLS 模式无法切换及「选用证书」后选中态不同步；Docker 分组标题去掉冗余前缀并支持收起/展开"
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.6/traefik_all.fpk",
+    "changelog": "修复更新后运行设置与历史配置丢失（移除重复 data-share 子目录避免多路径冒号串导致 /data 挂载错位，回调写入 docker/.env 锁定端口参数并自动读取既有配置）；作者与开发者统一为 narrator-z；Docker 分组默认折叠并在组头显示开放端口与组级已代理标记"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

@@ -74,6 +74,11 @@ def t_compose_config():
     ui_vols = [v for v in d['services']['traefik-ui']['volumes'] if isinstance(v, dict)]
     targets = {v['target'] for v in ui_vols}
     assert {'/app/server', '/app/ui', '/app/cmd', '/data'}.issubset(targets), targets
+    res = json.loads((TDIR / 'config/resource').read_text())
+    shares = [x['name'] for x in res['data-share']['shares']]
+    assert shares == ['traefik'], 'data-share must declare a single top-level share: ' + str(shares)
+    mtext = (TDIR / 'manifest').read_text()
+    assert 'maintainer            = narrator-z' in mtext, mtext
 check('docker compose config render and mount targets', t_compose_config)
 
 def t_parity_and_versions():
@@ -213,7 +218,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.5' in d and b'/app/traefik/app.js' in d, (c, d[:100])
+    assert c == 200 and b'v2.3.6' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/traefik/' + f, admin=False)
         assert c == 200, (f, c)
@@ -420,13 +425,7 @@ def t_dynamic_import_misc():
     assert c == 200 and rs.get('restarted') is True, (c, rs)
     assert_eq(len(restart_calls), 1, 'restart endpoint did not call docker restart')
 
-    assert server._data_mount_ok('traefik') is True
-    wrong_mount['on'] = True
-    try:
-        assert server._data_mount_ok('traefik') is False
-        assert server._data_mount_ok('traefik-ui') is True
-    finally:
-        wrong_mount['on'] = False
+    assert not hasattr(server, 'self_heal_data_mount'), 'broken in-container self-heal must be removed'
 check('Dynamic files / import idempotency / AppCenter map / logs / docker disc / overview / restart / mount check', t_dynamic_import_misc)
 
 # ---------- 8. config_callback lifecycle in sandbox ----------
@@ -448,7 +447,8 @@ def t_callback():
     env = dict(os.environ, PATH=str(bin_dir) + ':' + os.environ['PATH'],
                TRIM_DATA_SHARE_PATHS=share, TRIM_APPDEST=str(cb_root / 'appdest'),
                http_port='50080', https_port='50443', wizard_base_domain='cb.example.com',
-               wizard_fnos_host='nas.example.com', wizard_tls_mode='selfsigned')
+               wizard_fnos_host='nas.example.com', wizard_tls_mode='selfsigned',
+               domain_aliases='alt1.example.com, alt2.example.com')
     p = subprocess.run(['bash', str(cmd_copy / 'config_callback')], env=env, capture_output=True, text=True, timeout=60)
     assert_eq(p.returncode, 0, p.stdout + p.stderr)
     fixed = (cb_root / 'appdest/docker/docker-compose.yaml').read_text()
@@ -457,9 +457,24 @@ def t_callback():
     assert 'compose -p traefik' in calls and '--force-recreate' in calls, calls
     st = json.loads((cb_root / 'data/state.json').read_text())
     assert st['wizard_base_domain'] == 'cb.example.com'
+    assert st['domain_aliases'] == ['alt1.example.com', 'alt2.example.com'], st['domain_aliases']
+    dotenv = (cb_root / 'appdest/docker/.env').read_text()
+    assert 'http_port=50080' in dotenv and 'https_port=50443' in dotenv, dotenv
     for f in (cb_root / 'data/dynamic').glob('zz-generated-*.yml'):
         txt = f.read_text()
         if not txt.startswith('#'): yaml.safe_load(txt)
+    # simulate upgrade callback with no wizard env vars: keep existing state and routes
+    sdata = json.loads((cb_root / 'data/state.json').read_text())
+    sdata['routes'] = [{'id': 'keep1', 'name': 'keeproute', 'source': 'custom', 'enabled': True, 'domains': ['keep.example.com'], 'target': 'http://192.0.2.50:8080', 'priority': 10, 'middlewares': []}]
+    (cb_root / 'data/state.json').write_text(json.dumps(sdata, ensure_ascii=False))
+    env2 = {k: v for k, v in env.items() if k not in ('http_port', 'https_port', 'wizard_base_domain', 'domain_aliases', 'wizard_tls_mode')}
+    p2 = subprocess.run(['bash', str(cmd_copy / 'config_callback')], env=env2, capture_output=True, text=True, timeout=60)
+    assert_eq(p2.returncode, 0, p2.stdout + p2.stderr)
+    st2 = json.loads((cb_root / 'data/state.json').read_text())
+    assert st2['http_port'] == '50080' and st2['https_port'] == '50443', (st2['http_port'], st2['https_port'])
+    assert st2['wizard_base_domain'] == 'cb.example.com' and st2['wizard_tls_mode'] == 'selfsigned'
+    assert st2['domain_aliases'] == ['alt1.example.com', 'alt2.example.com']
+    assert [r['name'] for r in st2['routes']] == ['keeproute'], st2['routes']
 check('cmd/config_callback: mount fix, recreate, state persist, YAML gen', t_callback)
 
 # ---------- 9. Clean fpk build & unpack verification ----------
@@ -475,11 +490,11 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.5' in mtext
+    assert 'version               = 2.3.6' in mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.5' in idx
+    assert 'v2.3.6' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:
