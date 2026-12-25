@@ -335,10 +335,11 @@ function pageEntry() {
 }
 function pageCerts() {
   const fnos = ov.fnos || {}, inv = fnos.cert_inventory || [], local = ov.certs || [];
+  const tlsMode = cfg.wizard_tls_mode || "selfsigned";
   const modes = [["fnos", "飞牛证书中心直挂"], ["custom", "自有证书"], ["acme", "Let's Encrypt (ACME)"], ["selfsigned", "自签（默认）"]];
   return '<div class="card"><h2>TLS 模式</h2><p class="sub">泛域名需证书 SAN 覆盖 *.' + esc(cfg.wizard_base_domain || "") + '；ACME HTTP-01 不支持泛域名。</p>' +
     '<div class="chips">' + modes.map(([v, l]) =>
-      '<label class="chip ' + (cfg.wizard_tls_mode === v ? "on" : "") + '"><input type="radio" name="tlsmode" value="' + v + '" ' + (cfg.wizard_tls_mode === v ? "checked" : "") + '>' + esc(l) + '</label>'
+      '<label class="chip tls-chip ' + (tlsMode === v ? "on" : "") + '" id="tlsChip_' + v + '"><input type="radio" id="tlsmode_' + v + '" name="tlsmode" value="' + v + '" ' + (tlsMode === v ? "checked" : "") + '>' + esc(l) + '</label>'
     ).join("") + '</div>' +
     '<h3>飞牛证书中心清单</h3><div class="item-list">' + (inv.length ? inv.map(c =>
       '<div class="item"><div class="item-head"><span class="name">' + esc(c.domain) + '</span><span class="meta">' + esc((c.san || []).join(", ")) + ' · 到期 ' + esc(c.validTo ? new Date(c.validTo).toLocaleDateString() : "-") + '</span>' +
@@ -421,8 +422,10 @@ function pageDocker() {
     '<p class="sub">按 Docker Compose 项目分组。包含通过 <code>traefik.enable</code> 标签启用的容器（' + labelCount + ' 个，已由 Docker provider 直接生效，无需在此重复建文件路由）。其余容器统一走 trim-default 网络：同网络用容器名直连，其他用 host.docker.internal。</p>' +
     '<div class="row"><input id="filterDocker" class="filterInput" placeholder="筛选 compose / 容器 / 镜像 / 标签规则…" value="' + esc(dockFilter) + '"></div>' +
     '<div id="dkList">' + (dock.length ? keys.map(g =>
-      '<div class="group-wrap" data-group="' + esc(String(g || "ungrouped").toLowerCase()) + '">' +
-      '<div class="group-title">compose 项目：' + esc(g || "未分组 / 独立容器") + '（' + groups[g].length + '）</div>' +
+      '<div class="group-wrap" id="grpWrap_' + esc(String(g || "ungrouped").toLowerCase()) + '" data-group="' + esc(String(g || "ungrouped").toLowerCase()) + '">' +
+      '<div class="group-title"><span>' + esc(g || "未分组 / 独立容器") + '</span>' +
+      '<span class="badge">' + groups[g].length + '</span>' +
+      '<button class="ghost sm grpToggle" id="grpToggle_' + esc(String(g || "ungrouped").toLowerCase()) + '">收起</button></div>' +
       '<div class="item-list">' + groups[g].map(renderItem).join("") + '</div></div>'
     ).join("") : '<div class="muted">无容器</div>') + '</div></div>';
 }
@@ -558,7 +561,8 @@ function baseDomain() { return (ov.domain || {}).base || cfg.wizard_base_domain 
 async function saveConfig() {
   const f = {};
   if (tab === "entry") {
-    ["http_port","https_port","wizard_base_domain","wizard_fnos_host","fnos_http_port","fnos_https_port","wizard_tz","trusted_ips","tls_min_version"].forEach(k => f[k] = val(k));
+    ["http_port","https_port","wizard_base_domain","wizard_fnos_host","fnos_http_port","fnos_https_port","wizard_tz","tls_min_version"].forEach(k => f[k] = val(k));
+    f.trusted_ips = splitLines(val("trusted_ips"));
     f.domain_aliases = splitLines(val("domain_aliases"));
     f.wizard_wildcard = chk("wizard_wildcard") ? "true" : "false";
     f.fnos_proxy_enabled = chk("fnos_proxy_enabled") ? "true" : "false";
@@ -587,14 +591,32 @@ function filterList(listId, keyword) {
   box.querySelectorAll(".group-wrap").forEach(gw => {
     const any = Array.from(gw.querySelectorAll(".item[data-filter]")).some(el => el.style.display !== "none");
     gw.style.display = any ? "" : "none";
+    if (kw && any) gw.classList.remove("collapsed");
   });
 }
+function bindTlsChips() {
+  const chips = document.querySelectorAll(".tls-chip");
+  chips.forEach(l => {
+    l.addEventListener("click", e => {
+      const i = document.getElementById("tlsmode_" + l.id.slice("tlsChip_".length));
+      if (!i) return;
+      e.preventDefault();
+      document.querySelectorAll('input[name="tlsmode"]').forEach(o => { o.checked = (o === i); });
+      chips.forEach(o => o.classList.toggle("on", o === l));
+    });
+  });
+  document.querySelectorAll('input[name="tlsmode"]').forEach(i => i.addEventListener("change", () => {
+    chips.forEach(l => l.classList.toggle("on", l.id === "tlsChip_" + i.value));
+  }));
+}
 function bindCerts() {
+  bindTlsChips();
   document.querySelectorAll(".useCert").forEach(b => b.onclick = () => {
-    const m = document.querySelector('input[name="tlsmode"][value="fnos"]'); if (m) m.checked = true;
     document.getElementById("fnos_cert_fullchain").value = b.dataset.fc;
     document.getElementById("fnos_cert_key").value = b.dataset.key;
     document.getElementById("wizard_cert_host_dir").value = "/usr/trim/var/trim_connect/ssls";
+    document.querySelectorAll('input[name="tlsmode"]').forEach(o => { o.checked = (o.id === "tlsmode_fnos"); });
+    document.querySelectorAll(".tls-chip").forEach(l => l.classList.toggle("on", l.id === "tlsChip_fnos"));
     toast("已选用 " + b.dataset.fc);
   });
   const btn = document.getElementById("btnUpload");
@@ -631,6 +653,12 @@ function bindAppCenter() {
   });
 }
 function bindDocker() {
+  document.querySelectorAll(".grpToggle").forEach(b => b.onclick = () => {
+    const gw = document.getElementById("grpWrap_" + b.id.slice("grpToggle_".length));
+    if (!gw) return;
+    const collapsed = gw.classList.toggle("collapsed");
+    b.textContent = collapsed ? "展开" : "收起";
+  });
   document.querySelectorAll(".dkToggle").forEach(b => b.onclick = () => {
     const box = document.querySelector('[data-dkbody="' + b.dataset.name + '"]');
     if (box) box.style.display = box.style.display === "none" ? "block" : "none";

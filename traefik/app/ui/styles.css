@@ -37,6 +37,8 @@ textarea{min-height:180px;font-family:ui-monospace,monospace;font-size:12px;line
 a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
 .group-title{display:flex;align-items:center;gap:8px;margin:14px 2px 6px;font-size:13px;font-weight:600;color:var(--muted)}
 .group-title:first-child{margin-top:2px}
+.group-title .grpToggle{margin-left:auto}
+.group-wrap.collapsed > .item-list{display:none}
 button{padding:8px 15px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer;font:inherit}
 button.ghost,.btnlink{background:transparent;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12px;text-decoration:none;display:inline-flex;align-items:center}
 button.ghost:hover,.btnlink:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}

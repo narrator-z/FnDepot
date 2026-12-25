@@ -99,5 +99,5 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.3
+- 当前版本：2.3.5
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

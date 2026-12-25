@@ -16,13 +16,23 @@ let src = fs.readFileSync(path.join(uiDir, "app.js"), "utf8")
   .replace('./vendor/trim-web-app.bin', path.join(tmp, "sdk.mjs"))
   .replace('./i18n.js', path.join(uiDir, "i18n.js"));
 src += '\nglobalThis.__pages={pageOverview,pageDirectory,pageEntry,pageCerts,pageAppCenter,pageDocker,pageCustom,pageMiddlewares,pageDynamic,pageLogs,pageSettings};\n';
-src += 'globalThis.__bind={bindPage,bindOverview,bindAppCenter,bindDocker,bindCustom,bindMiddlewares,bindDynamic,saveConfig,baseDomain,midChips,pickedMids};\n';
+src += 'globalThis.__bind={bindPage,bindOverview,bindAppCenter,bindDocker,bindCustom,bindMiddlewares,bindDynamic,bindCerts,saveConfig,setTab:function(t){tab=t;},baseDomain,midChips,pickedMids};\n';
 const appFile = path.join(tmp, "app.mjs");
 fs.writeFileSync(appFile, src);
 
 class Elem {
   constructor(tag="div"){ this.tagName=tag; this.children=[]; this.attrs={}; this.dataset={};
-    this._html=""; this.value=""; this.checked=false; this.disabled=false; this.style={}; this.files=[]; this.onclick=null; this.onchange=null; }
+    this._html=""; this.value=""; this.checked=false; this.disabled=false; this.style={}; this.files=[]; this.onclick=null; this.onchange=null; this.textContent=""; }
+  get classList(){
+    const self=this;
+    const sync=()=>new Set((self.attrs.class||"").split(/\s+/).filter(Boolean));
+    return {
+      add(c){const s=sync(); s.add(c); self.attrs.class=[...s].join(" ");},
+      remove(c){const s=sync(); s.delete(c); self.attrs.class=[...s].join(" ");},
+      contains(c){return sync().has(c);},
+      toggle(c,force){const s=sync(); const on=force===undefined?!s.has(c):!!force; if(on)s.add(c); else s.delete(c); self.attrs.class=[...s].join(" "); return on;}
+    };
+  }
   set innerHTML(v){ this._html=String(v); all.splice(0); Object.keys(byClass).forEach(k=>delete byClass[k]); Object.keys(byName).forEach(k=>delete byName[k]); parseHtml(this._html); }
   get innerHTML(){ return this._html; }
   setAttribute(k,v){ this.attrs[k]=v; } getAttribute(k){ return this.attrs[k]; }
@@ -41,6 +51,7 @@ function parseHtml(html){
     const name=(attrs.match(/\bname="([^"]*)"/)||["",""])[1];
     const did=(attrs.match(/\bdata-id="([^"]*)"/)||["",""])[1];
     const dn=(attrs.match(/\bdata-name="([^"]*)"/)||["",""])[1];
+    for(const dm of attrs.matchAll(/data-([\w-]+)="([^"]*)"/g)) e.dataset[dm[1]]=dm[2];
     const dg=(attrs.match(/\bdata-midgroup="([^"]*)"/)||["",""])[1];
     if(id){ e.id=id; ids[id]=e; }
     if(did) e.dataset.id=did; if(dn) e.dataset.name=dn;
@@ -96,7 +107,7 @@ const posts=[];
 const data={
   "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
   "/api/overview":{dashboardUrl:"https://traefik.example.com:50443/dashboard",state:{wizard_base_domain:"example.com",wizard_fnos_host:"fn.example.com",domain_aliases:["example.org"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.example.com"],path_prefix:"/p",target:"http://192.0.2.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
-    fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
+    fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[{domain:"example.com",fullchain:"/usr/trim/var/trim_connect/ssls/fullchain.pem",privateKey:"/usr/trim/var/trim_connect/ssls/privkey.pem",san:["example.com","*.example.com"],validTo:"2027-01-01T00:00:00Z"}],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
     certs:[],alerts:[],proxies:[],domain:{base:"example.com",fnos_host:"fn.example.com",aliases:["example.org"],wildcard:false},
     available_middlewares:["global-security","basic-auth","strip-xff"]},
@@ -166,12 +177,48 @@ if(!ovHtml.includes("docker-label")) { /* label badge is via sourceTag in docker
 show("pageMiddlewares"); if(!document.getElementById("strip_xff_enabled")) { errs++; console.error("GLOBAL STRIP_XFF FAIL"); }
 if(!ovHtml.includes('target="_blank"')) { errs++; console.error("LINK TARGET FAIL"); }
 show("pageDocker"); const dkHtml=document.getElementById("content").innerHTML;
-if(!dkHtml.includes("compose 项目：notify") || !dkHtml.includes("compose 项目：webstack") || !dkHtml.includes("group-wrap")) { errs++; console.error("DOCKER COMPOSE GROUP FAIL"); }
+if(dkHtml.includes("compose 项目：")) { errs++; console.error("DOCKER GROUP PREFIX FAIL"); }
+if(!dkHtml.includes("group-wrap") || !dkHtml.includes("grpToggle")) { errs++; console.error("DOCKER GROUP CONTROL FAIL"); }
+show("pageDocker"); globalThis.__bind.bindDocker();
+const gw0=byClass["group-wrap"][0], tg0=byClass.grpToggle && byClass.grpToggle[0];
+if(!gw0 || !tg0) { errs++; console.error("DOCKER GROUP ELEM FAIL"); }
+else {
+  tg0.onclick();
+  if(!gw0.classList.contains("collapsed") || tg0.textContent!=="展开") { errs++; console.error("DOCKER COLLAPSE ON FAIL"); }
+  tg0.onclick();
+  if(gw0.classList.contains("collapsed") || tg0.textContent!=="收起") { errs++; console.error("DOCKER COLLAPSE OFF FAIL"); }
+}
+show("pageCerts"); globalThis.__bind.bindCerts();
+const tlsChips=byClass["tls-chip"]||[];
+const onChips=tlsChips.filter(l=>l.classList.contains("on"));
+if(tlsChips.length!==4) { errs++; console.error("TLS CHIP COUNT FAIL",tlsChips.length); }
+else if(onChips.length!==1) { errs++; console.error("TLS CHIP INIT FAIL",onChips.length); }
+else {
+  const acme=tlsChips[2];
+  acme.onclick({preventDefault(){}});
+  if(!document.getElementById("tlsmode_acme").checked) { errs++; console.error("TLS CHIP SELECT FAIL"); }
+  if(!acme.classList.contains("on") || tlsChips[0].classList.contains("on")) { errs++; console.error("TLS CHIP VISUAL FAIL"); }
+}
+const useBtn=byClass.useCert && byClass.useCert[0];
+if(!useBtn) { errs++; console.error("CERT USE BUTTON FAIL"); }
+else {
+  useBtn.onclick();
+  if(!document.getElementById("tlsmode_fnos").checked) { errs++; console.error("CERT USE RADIO FAIL"); }
+  if(!document.getElementById("tlsChip_fnos").classList.contains("on")) { errs++; console.error("CERT USE CHIP FAIL"); }
+  if(document.getElementById("fnos_cert_fullchain").value !== "/usr/trim/var/trim_connect/ssls/fullchain.pem") { errs++; console.error("CERT USE INPUT FAIL"); }
+}
 show("pageCustom"); globalThis.__bind.bindCustom();
 byClass.cuEdit[0].onclick();
 document.getElementById("btnAddCustom").onclick();
 await new Promise(r=>setTimeout(r,30));
 const editPost=posts[posts.length-1];
 if(!editPost || editPost.path!=="/api/routes" || editPost.body.replace_id!=="cu-web" || editPost.body.route.id!=="cu-web") { errs++; console.error("CUSTOM EDIT REPLACE FAIL", JSON.stringify(editPost)); }
+// trusted_ips 必须以数组提交（服务端拒绝字符串）
+show("pageEntry"); globalThis.__bind.bindPage(); globalThis.__bind.setTab("entry");
+ids["trusted_ips"].value="192.0.2.10, 10.0.0.0/8";
+document.getElementById("saveCfg").onclick();
+await new Promise(r=>setTimeout(r,30));
+const cfgPost=posts[posts.length-1];
+if(!cfgPost || cfgPost.path!=="/api/config" || !Array.isArray(cfgPost.body.trusted_ips) || cfgPost.body.trusted_ips.length!==2) { errs++; console.error("TRUSTED_IPS ARRAY FAIL", JSON.stringify(cfgPost && cfgPost.body && cfgPost.body.trusted_ips)); }
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);
