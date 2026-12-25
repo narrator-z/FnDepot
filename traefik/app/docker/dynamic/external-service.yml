@@ -207,7 +207,7 @@ http:
     # pve:
     #   loadBalancer:
     #     serversTransport: insecure-skip     # PVE 自签证书，跳过校验
-    #     servers: [{ url: "https://192.168.1.10:8006" }]
+    #     servers: [{ url: "https://192.0.2.10:8006" }]
     #     passHostHeader: true
 
   # ── serversTransports：连接后端时跳过 TLS 校验（后端用自签证书时）──

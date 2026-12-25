@@ -125,7 +125,10 @@ def convert(text):
     for k, v in mids.items():
         rr = v.get("redirectRegex") if isinstance(v, dict) else None
         if isinstance(rr, dict) and rr.get("regex") and rr.get("replacement"):
-            repl = str(rr["replacement"]).replace("230126.best", "${domain}")
+            # 从规则里取域名做脱敏，不硬编码任何真实域名
+            repl = str(rr["replacement"])
+            for d in (HOST_RE.findall(str(rr["regex"])) + SNI_RE.findall(str(rr["regex"]))):
+                repl = repl.replace(d, "${domain}")
             result["redirects"].append({"regex": str(rr["regex"]), "replacement": repl})
 
     sh = mids.get("secure-headers") or {}
@@ -192,7 +195,8 @@ def convert(text):
         addr = (servers[0] or {}).get("address", "")
         if not addr:
             continue
-        addr = addr.replace("192.168.31.145:56667", "host.docker.internal:56667")
+        # 把内网 IP 形式的地址统一改为 host.docker.internal，不硬编码具体 IP
+        addr = re.sub(r"^([a-z]+://)?[0-9]{1,3}(?:\.[0-9]{1,3}){3}", r"\1host.docker.internal", addr)
         result["tcp_routes"].append({
             "id": "imp-tcp-" + name,
             "name": re.sub(r"[^a-zA-Z0-9_-]", "-", name).lower(),

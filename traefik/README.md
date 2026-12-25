@@ -11,11 +11,12 @@
 - **Docker 双模式发现**：
   - 容器打 `traefik.enable=true` + `traefik.http.routers.*.rule` 标签的，由 Traefik Docker provider 直接接管；总览页显示「Docker 标签 / 已代理」徽章与标签规则，同名文件路由自动隐藏避免重复。
   - 未打标签容器可通过 SPA 生成文件路由；统一走 `trim-default` 网络（同网络容器名 + 内部端口直连，其余 `host.docker.internal` + 发布端口）。
-- **URL 总是带端口与别名**：总览、服务目录、App Center 建议 URL、自定义反代列表中的链接均带 Traefik HTTPS 入口端口（如 `:50443`），并按基础域名展开别名域名（如 `git.230126.best → git.260123.xyz`），提供主/别名一键复制。
+- **URL 总是带端口与别名**：总览、服务目录、App Center 建议 URL、自定义反代列表中的链接均带 Traefik HTTPS 入口端口（如 `:50443`），并按基础域名展开别名域名（如 `git.example.com → git.example.org`），提供主/别名一键复制。
 - **全局中间件链**：生成器输出 `global-security`（避免与用户 `middlewares.yml` 的 `secure-headers` 重名冲突），默认应用到所有 HTTP 路由，包含响应头/CORS、`xff2realip`（xff-fix 插件）、`my-waf`（Coraza WAF 插件）、`strip-xff`（全局清除 `X-Forwarded-For`，后端报 `invalid_remote_addr` 时启用）。逐路由只需在中间件勾选中取消 `global-security` 即可退出全局组，或追加 BasicAuth / 命名预设；`strip-xff` 仅在全局设置，不再逐路由重复。
+- **更新不丢配置**：基础域名允许暂时留空，生成器仍产出可启动的最小配置；安装/升级回调会修复被 fnOS 改写的 `/data` 挂载并重建容器，控制服务启动时再次自检挂载，避免更新后"配置显示为空、管理 API 不可用"。
 - **别名域名全覆盖**：与基础域名同级的别名作为等价替代域名，自动展开到所有路由、飞牛主页、泛域名、Dashboard 与 TCP `HostSNI`，路径前缀规则用括号保证优先级正确。
 - **TLS 最低版本可选**：入口页下拉选择 TLS 1.0 / 1.1 / 1.2 / 1.3，默认 `VersionTLS11`；曲线沿用后量子优先列表。
-- **远程 Dashboard**：访问地址带实际 HTTPS 入口端口（如 `https://traefik.230126.best:50443/dashboard`）；路由覆盖 `/dashboard` 与 `/api`，根路径 `/` 自动 301 跳转 `/dashboard/`，别名域名同样生效；密码哈希由 Python `crypt` 生成 bcrypt（不依赖容器内 `openssl`）。
+- **远程 Dashboard**：访问地址带实际 HTTPS 入口端口（如 `https://traefik.example.com:50443/dashboard`）；路由覆盖 `/dashboard` 与 `/api`，根路径 `/` 自动 301 跳转 `/dashboard/`，别名域名同样生效；密码哈希由 Python `crypt` 生成 bcrypt（不依赖容器内 `openssl`）。
 
 ## 交互与界面
 
@@ -43,7 +44,7 @@
 | 字段 | 默认值 | 说明 |
 |---|---|---|
 | HTTP / HTTPS 入口端口 | 80 / 443 | 飞牛主入口通常 5666/5667（或 16666/56667），80/443 一般空闲；冲突会在 SPA 预检提示 |
-| 基础域名（必填） | - | 如 `230126.best`，用于飞牛主页、Dashboard、通配与路由 Host 匹配 |
+| 基础域名（必填） | - | 如 `example.com`，用于飞牛主页、Dashboard、通配与路由 Host 匹配 |
 | 别名域名 | 空 | 逗号分隔；与基础域名同级的别名作为替代域名，自动展开到所有路由/主页/泛域名/Dashboard/TCP SNI |
 | TLS 最低版本 | VersionTLS11 | 可选 TLS 1.0 / 1.1 / 1.2 / 1.3 |
 | 飞牛系统 HTTP / HTTPS 主入口端口 | 5666 / 5667 | 安装时优先从系统配置读取实际值，用于反代飞牛主页 |

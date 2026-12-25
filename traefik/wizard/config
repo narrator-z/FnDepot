@@ -41,7 +41,7 @@
         "field": "wizard_base_domain",
         "label": "基础域名（泛域名后缀，必填）",
         "initValue": "",
-        "helpText": "如 230126.best；用于泛域名 *.230126.best、子域名后缀与 ACME SAN。",
+        "helpText": "如 example.com；用于泛域名 *.example.com、子域名后缀与 ACME SAN。",
         "rules": [
           {
             "required": true,
@@ -49,7 +49,7 @@
           },
           {
             "pattern": "^[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$",
-            "message": "请输入合法域名，如 230126.best"
+            "message": "请输入合法域名，如 example.com"
           }
         ]
       },
@@ -58,7 +58,7 @@
         "field": "wizard_fnos_host",
         "label": "飞牛主页域名",
         "initValue": "",
-        "helpText": "如 fn.230126.best；TCP 透传 HostSNI 自动与其保持一致。留空则默认 fn.<基础域名>。"
+        "helpText": "如 fn.example.com；TCP 透传 HostSNI 自动与其保持一致。留空则默认 fn.<基础域名>。"
       },
       {
         "type": "switch",

@@ -315,8 +315,8 @@ function pageEntry() {
     stat("飞牛系统强制 HTTPS", fnos.force_https ? "开" : "关") + stat("防火墙端口", fw) +
     '</div><p class="sub">网关证书映射：' + esc((fnos.gateway_hosts || []).map(x => x.host).join(", ") || "无") + '</p></div>' +
     '<div class="card"><h2>域名与入口</h2><p class="sub">基础域名用于泛域名与子域名后缀；飞牛主页域名与 TCP HostSNI 保持一致。</p>' +
-    '<div class="row">' + fld("wizard_base_domain", "基础域名（泛域名后缀）", cfg.wizard_base_domain || dom.base, "如 230126.best") +
-    fld("wizard_fnos_host", "飞牛主页域名", cfg.wizard_fnos_host || dom.fnos_host, "如 fn.230126.best") + '</div>' +
+    '<div class="row">' + fld("wizard_base_domain", "基础域名（泛域名后缀）", cfg.wizard_base_domain || dom.base, "如 example.com") +
+    fld("wizard_fnos_host", "飞牛主页域名", cfg.wizard_fnos_host || dom.fnos_host, "如 fn.example.com") + '</div>' +
     '<div class="row">' + fld("domain_aliases", "别名域名（逗号分隔）", (cfg.domain_aliases || dom.aliases || []).join(", "), "写入飞牛主页 Host 规则并在总览显示") + '</div>' +
     '<label class="check"><input type="checkbox" id="wizard_wildcard" ' + (cfg.wizard_wildcard === "true" || cfg.wizard_wildcard === true ? "checked" : "") + '> 启用泛域名兜底（*.' + esc(cfg.wizard_base_domain || dom.base) + '，ACME HTTP-01 不支持）</label>' +
     '<label class="check"><input type="checkbox" id="fnos_proxy_enabled" ' + (cfg.fnos_proxy_enabled !== "false" ? "checked" : "") + '> 生成飞牛系统主页反代</label>' +
@@ -443,7 +443,7 @@ function pageCustom() {
     ).join("") : '<div class="muted">暂无自定义反代</div>') + '</div>' +
     '<h3>' + (ed ? "编辑自定义反代" : "新增自定义反代") + '</h3><p class="sub">代理任意外部 http/https URL；后端若报 invalid_remote_addr，请到「中间件」页启用全局「strip-xff」。</p><div class="row">' +
     fld("cu_name", "名称（英文）", ed ? ed.name : "") + fld("cu_sub", "子域名（或完整域名）", ed ? (ed.subdomain || (ed.domains || [])[0] || "") : "") +
-    fld("cu_url", "外部 URL（http/https）", ed ? ed.target : "https://192.168.1.10:8006") + fld("cu_prefix", "路径前缀（可选）", ed ? (ed.path_prefix || "") : "") + '</div>' +
+    fld("cu_url", "外部 URL（http/https）", ed ? ed.target : "https://192.0.2.10:8006") + fld("cu_prefix", "路径前缀（可选）", ed ? (ed.path_prefix || "") : "") + '</div>' +
     midChips("cu", "new", ed ? ed.middlewares : [], ed ? ed.no_default_headers : false) +
     '<label class="check"><input type="checkbox" id="cu_insecure" ' + (ed && ed.servers_transport === "insecure-skip" ? "checked" : "") + '> 后端自签证书（insecureSkipVerify）</label>' +
     '<button id="btnAddCustom">' + (ed ? "保存修改" : "添加自定义反代") + '</button>' +

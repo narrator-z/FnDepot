@@ -95,14 +95,14 @@ globalThis.confirm=()=>true;
 const posts=[];
 const data={
   "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
-  "/api/overview":{dashboardUrl:"https://traefik.230126.best:50443/dashboard",state:{wizard_base_domain:"230126.best",wizard_fnos_host:"fn.230126.best",domain_aliases:["260123.xyz"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.230126.best"],path_prefix:"/p",target:"http://192.168.31.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
+  "/api/overview":{dashboardUrl:"https://traefik.example.com:50443/dashboard",state:{wizard_base_domain:"example.com",wizard_fnos_host:"fn.example.com",domain_aliases:["example.org"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.example.com"],path_prefix:"/p",target:"http://192.0.2.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
     fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
-    certs:[],alerts:[],proxies:[],domain:{base:"230126.best",fnos_host:"fn.230126.best",aliases:["260123.xyz"],wildcard:false},
+    certs:[],alerts:[],proxies:[],domain:{base:"example.com",fnos_host:"fn.example.com",aliases:["example.org"],wildcard:false},
     available_middlewares:["global-security","basic-auth","strip-xff"]},
   "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
-  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.230126.best`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,compose_project:"webstack",label_routes:[]}]},
+  "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.example.com`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,compose_project:"webstack",label_routes:[]}]},
   "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
   "/api/dynamic?file=external-service.yml":{name:"external-service.yml",content:"http:\n  routers: {}",generated:false},
   "/api/logs?lines=300":{lines:["level=info msg=ready"]},
@@ -135,7 +135,7 @@ document.querySelector('.dkEnable[data-name="ntfy"]').checked=true;
 
 document.querySelector('.dkSave[data-name="ntfy"]').onclick();
 show("pageCustom"); globalThis.__bind.bindCustom();
-ids["cu_name"].value="pve"; ids["cu_sub"].value="pve"; ids["cu_url"].value="https://192.168.31.10:8006";
+ids["cu_name"].value="pve"; ids["cu_sub"].value="pve"; ids["cu_url"].value="https://192.0.2.10:8006";
 
 document.getElementById("btnAddCustom").onclick();
 // Dynamic editor
@@ -161,7 +161,7 @@ if(!byClass.cuEdit || !byClass.delProxy) { errs++; console.error("CUSTOM EDIT/DE
 if(byClass.cuEdit[0]) { byClass.cuEdit[0].onclick(); if(!document.getElementById("btnCancelCustom")) { errs++; console.error("CUSTOM EDIT FORM FAIL"); } }
 show("pageOverview"); globalThis.__bind.bindPage();
 const ovHtml=document.getElementById("content").innerHTML;
-if(!ovHtml.includes(":50443") || !ovHtml.includes("260123.xyz")) { errs++; console.error("URL PORT/ALIAS FAIL"); }
+if(!ovHtml.includes(":50443") || !ovHtml.includes("example.org")) { errs++; console.error("URL PORT/ALIAS FAIL"); }
 if(!ovHtml.includes("docker-label")) { /* label badge is via sourceTag in docker label rows */ }
 show("pageMiddlewares"); if(!document.getElementById("strip_xff_enabled")) { errs++; console.error("GLOBAL STRIP_XFF FAIL"); }
 if(!ovHtml.includes('target="_blank"')) { errs++; console.error("LINK TARGET FAIL"); }

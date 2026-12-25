@@ -55,29 +55,39 @@ if isinstance(certs, list) and certs:
         if state.get("wizard_tls_mode") == "fnos" and not state.get("fnos_cert_fullchain"):
             state["wizard_tls_mode"] = "selfsigned"
 
-state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+# 状态落盘失败（权限/只读）不应阻断挂载修复与配置生成
+try:
+    state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+except OSError as e:
+    print("state 写入跳过: %s" % e, file=sys.stderr)
 
 # fnOS 安装器会把 ${TRIM_DATA_SHARE_PATHS}:/data 的容器目标改写为 <share>/data，
 # 导致 Traefik 找不到 /data/traefik.yaml。改写字面量共享路径，固定挂载到 /data。
 share = os.environ.get("TRIM_DATA_SHARE_PATHS", "").split(":")[0]
 appdest = os.environ.get("TRIM_APPDEST", "")
 compose = Path(appdest) / "docker" / "docker-compose.yaml" if appdest else None
+compose_changed = False
 if compose and compose.is_file() and share:
     try:
         text = compose.read_text(encoding="utf-8")
         orig = text
         text = text.replace("${TRIM_DATA_SHARE_PATHS}:/data", share + ":/data")
+        # fnOS 有时不保留 ${TRIM_DATA_SHARE_PATHS}，而是直接把目标改写为 <share>/data，
+        # 上面替换不到；这里把被改写的目标 <share>/data 还原为 /data。
+        text = text.replace(share + "/data", share + ":/data")
         # app.tgz 被展开到 ${TRIM_APPDEST} 根，路径无 app/ 前缀
         text = text.replace("${TRIM_APPDEST}/app/server:", "${TRIM_APPDEST}/server:")
         text = text.replace("${TRIM_APPDEST}/app/ui:", "${TRIM_APPDEST}/ui:")
         text = text.replace("${TRIM_APPDEST}/app/cmd:", "${TRIM_APPDEST}/server:")
         if text != orig:
             compose.write_text(text, encoding="utf-8")
+            compose_changed = True
     except OSError as e:
         print("compose 路径修正跳过: %s" % e, file=sys.stderr)
 
 # 安装/升级时 fnOS 可能先用未修补的 compose 创建容器（${TRIM_DATA_SHARE_PATHS}:/data 被改写为
-# <share>/data），随后才执行本回调。检查运行中容器的 /data 挂载，不对则用修补后的 compose 重建。
+# <share>/data），随后才执行本回调。只要 compose 被修补过，就强制重建两个服务（容器尚未创建也直接创建），
+# 避免"先创建错挂载、回调没重建"导致数据目录读不到、配置显示为空。
 import shutil, subprocess
 
 def _recreate_if_needed():
@@ -102,6 +112,8 @@ def _recreate_if_needed():
         return ("/data=" + share) not in lines
 
     services = [s for s in ("traefik", "traefik-ui") if wrong(s)]
+    if compose_changed:
+        services = ["traefik", "traefik-ui"]
     if not services:
         return
     env = dict(os.environ)

@@ -151,6 +151,47 @@ def unix_post(sock_path, path, timeout=15):
         s.close()
 
 
+def _data_mount_ok(service):
+    """检查容器 /data 是否挂到正确的共享路径（fnOS 可能把目标改写为 <share>/data）。"""
+    share = str(DATA)
+    try:
+        code, body = unix_get(DOCKER_SOCK, "/containers/" + service + "/json")
+        if code != 200:
+            return True  # 容器不存在时不判定为错误
+        data = json.loads(body)
+    except Exception:
+        return True
+    for m in data.get("Mounts") or []:
+        if m.get("Destination") == "/data" and m.get("Source") == share:
+            return True
+    return False
+
+
+def self_heal_data_mount():
+    """数据目录挂载异常（如被 fnOS 改写为 <share>/data）时，用当前 compose 重建容器。"""
+    bad = [s for s in ("traefik", "traefik-ui") if not _data_mount_ok(s)]
+    if not bad:
+        return {"ok": True, "recreated": []}
+    appdest = os.environ.get("TRIM_APPDEST", "")
+    compose = Path(appdest) / "docker" / "docker-compose.yaml" if appdest else None
+    if not compose or not compose.is_file():
+        return {"ok": False, "error": "未找到 docker-compose.yaml", "recreated": []}
+    env = dict(os.environ)
+    env["TRIM_APPDEST"] = appdest
+    env["TRIM_DATA_SHARE_PATHS"] = str(DATA)
+    env.setdefault("http_port", "80")
+    env.setdefault("https_port", "443")
+    env.setdefault("wizard_tz", "Asia/Shanghai")
+    try:
+        out = subprocess.run(
+            ["docker", "compose", "-p", "traefik", "-f", str(compose), "up", "-d", "--force-recreate"] + bad,
+            env=env, capture_output=True, text=True, timeout=120,
+        )
+    except Exception as e:
+        return {"ok": False, "error": str(e), "recreated": []}
+    return {"ok": out.returncode == 0, "recreated": bad, "stderr": out.stderr.strip()[:500]}
+
+
 def route_by_meta(state, source, key, value):
     for r in state.get("routes", []):
         if r.get("source") == source and (r.get("meta") or {}).get(key) == value:
@@ -845,6 +886,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, regenerate(state))
             if rest == "/api/restart":
                 res = regenerate(state)
+                heal = self_heal_data_mount()
+                if heal.get("recreated"):
+                    time.sleep(2)
                 status, resp = unix_post(DOCKER_SOCK, "/containers/traefik/restart")
                 if status >= 400:
                     raise ValueError("重启 Traefik 容器失败: HTTP %s" % status)
@@ -958,6 +1002,12 @@ def main():
     DATA.mkdir(parents=True, exist_ok=True)
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()
+    # 启动自检：fnOS 更新可能把数据挂载改写为 <share>/data，导致读不到既有配置；
+    # 发现异常立即用当前 compose 重建，避免界面显示为空。
+    heal = self_heal_data_mount()
+    if heal.get("recreated"):
+        time.sleep(2)
+        print("self_heal: recreated %s" % heal.get("recreated"), file=sys.stderr)
     srv = UnixHTTPServer(str(SOCKET_PATH), Handler)
     os.chmod(SOCKET_PATH, 0o666)
     try:

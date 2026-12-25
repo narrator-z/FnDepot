@@ -224,9 +224,10 @@ def validate_state(s):
         die("HTTP 与 HTTPS 入口端口不能相同")
     base = s.get("wizard_base_domain", "")
     fnos_host = s.get("wizard_fnos_host", "")
-    if not base:
-        die("请填写基础域名（如 230126.best）")
-    check_domain(base, "wizard_base_domain")
+    # 基础域名允许暂时留空：生成器仍产出可启动的最小配置，界面会提示补填，
+    # 避免“未填域名 → 不生成配置 → Traefik 起不来 → 管理 API 不可用”的连锁失败。
+    if base:
+        check_domain(base, "wizard_base_domain")
     if fnos_host:
         check_domain(fnos_host, "wizard_fnos_host")
     if not isinstance(s["domain_aliases"], list):
@@ -410,6 +411,8 @@ def gen_fnos(s):
     if not as_bool(s["fnos_proxy_enabled"], True):
         return []
     domains = fnos_domains(s)
+    if not domains:
+        return []   # 无域名时不生成无 rule 的无效路由
     lines = ["# 飞牛(FnOS) 系统主页反代 —— 由统一生成器产出", "http:", "  routers:"]
     for proto, ep, port in (("http", "web", s["fnos_http_port"]), ("https", "websecure", s["fnos_https_port"])):
         lines += ["    fnos-system-" + proto + ":", "      entryPoints: [" + ep + "]"]
@@ -602,6 +605,8 @@ def gen_middlewares(s):
 def gen_dashboard(s):
     if not as_bool(s["wizard_dashboard_enable"]) or not s["wizard_dashboard_pass"]:
         return []
+    if not s["wizard_base_domain"]:
+        return []   # 基础域名未填时暂不生成 Dashboard 路由
     hosts = expand_domains(["traefik." + s["wizard_base_domain"]], s)
     host_rule = " || ".join("Host(" + BT + h + BT + ")" for h in hosts)
     return [
@@ -665,6 +670,8 @@ def gen_tcp(s):
     if not active:
         return []
     hosts = [h for h in fnos_domains(s) if h] or [s.get("wizard_fnos_host") or s["wizard_base_domain"]]
+    if not any(hosts):
+        return []   # 无 HostSNI 域名时不生成无效 TCP 路由
     rule = " || ".join("HostSNI(" + BT + h + BT + ")" for h in hosts)
     lines = ["# TCP 透传（HostSNI 与飞牛主页一致）—— 由统一生成器产出", "tcp:", "  routers:"]
     for r in active:

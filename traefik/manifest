@@ -1,5 +1,5 @@
 appname               = traefik
-version               = 2.3.3
+version               = 2.3.4
 display_name          = Traefik
 desc                  = 轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。
 source                = thirdparty
@@ -16,5 +16,5 @@ micro_app             = true
 disable_authorization_path = false
 desktop_uidir         = ui
 desktop_applaunchname = traefik.Application
-changelog             = 2.3.3 增加重启按钮与刷新反馈；移除多余服务目录入口；修复编辑后新旧路由并存（replace_id）；修复复选框/链接布局；更新应用 Logo；修复 HTTPS Only 显示；Dashboard 链接可跳转；页面 URL 支持点击跳转；Docker 按 compose 分组；补充作者与官方文档链接
+changelog             = 2.3.4 修复更新后数据挂载被改写为 <share>/data 导致配置显示为空、管理 API 不可用；基础域名为空时不再阻断配置生成与重启；回调与启动自检强制修复挂载；默认配置/示例/文档去除真实域名与信息，改用 example.com / 192.0.2.x 占位
 install_dep_apps      =
