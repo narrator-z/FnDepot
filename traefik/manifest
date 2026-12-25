@@ -1,5 +1,5 @@
 appname               = traefik
-version               = 2.3.7
+version               = 2.3.8
 display_name          = Traefik
 desc                  = 轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。
 source                = thirdparty
@@ -16,5 +16,5 @@ micro_app             = true
 disable_authorization_path = false
 desktop_uidir         = ui
 desktop_applaunchname = traefik.Application
-changelog             = 2.3.7 自有证书上传改用 Python 内置 ssl 校验配对（不依赖容器内 openssl 命令，失败自动清理残留）；自动补建一次飞牛 HTTPS TCP 透传预设（HostSNI 指向飞牛主入口，删除后不复活）；静态配置三个入口开启 aliasHeadersStrategy: delete 消除请求头别名伪造告警；外部插件（Coraza WAF / xff-fix）默认关闭且参考导入不再自动开启插件开关，未启用时静态配置不声明插件避免 plugins.traefik.io 下载超时导致全局中间件失效；修复首次生成早于种子文件复制导致的 basic-auth / insecure-skip 重复定义告警
+changelog             = 2.3.8 全部可用外部插件（Coraza WAF、xff-fix）预先写入静态 traefik.yaml 并在启动时加载，不再随界面开关增删静态插件声明；两个插件中间件预设同步预定义，是否加入全局链由开关动态控制（免重启热切换）；traefik 容器新增 traefik-plugins 命名卷持久化 /plugins-storage 插件缓存
 install_dep_apps      =

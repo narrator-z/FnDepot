@@ -550,15 +550,8 @@ def gen_middlewares(s):
             "        accessControlExposeHeaders:", '          - "*"',
             "        accessControlMaxAge: 100", "        addVaryHeader: true",
         ]
-    referenced = set()
-    for r in s["routes"]:
-        if r.get("enabled") is not False:
-            for m in (r.get("middlewares") or []):
-                referenced.add(str(m).replace("@file", ""))
-    if as_bool(s.get("xff_fix_enabled")):
-        lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-    if as_bool(s.get("waf_enabled")):
-        lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
+    lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
+    lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
     if as_bool(s.get("strip_xff_enabled")) or any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
         lines += ["    strip-xff:", "      headers:", "        customRequestHeaders:", '          X-Forwarded-For: ""']
@@ -707,24 +700,6 @@ def sync_static(pkg_docker, data_dir, s):
         text = src.read_text(encoding="utf-8")
         caserver = "https://acme-staging-v02.api.letsencrypt.org/directory" if s["wizard_acme_ca"] == "staging" else "https://acme-v02.api.letsencrypt.org/directory"
         text = text.replace("__ACME_CASERVER__", caserver)
-        plug_items = []
-        if as_bool(s.get("waf_enabled")):
-            plug_items += [
-                "    coraza-http-wasm-traefik:",
-                '      moduleName: "github.com/jcchavezs/coraza-http-wasm-traefik"',
-                '      version: "v0.3.0"',
-            ]
-        if as_bool(s.get("xff_fix_enabled")):
-            plug_items += [
-                "    xff-fix:",
-                "      moduleName: github.com/marcelfzr/traefik-xff-fix",
-                "      version: v0.1.2",
-            ]
-        if plug_items:
-            plug_block = "\n".join(["experimental:", "  plugins:"] + plug_items)
-        else:
-            plug_block = "# 未启用外部插件"
-        text = text.replace("# __EXPERIMENTAL_PLUGINS__", plug_block)
         if s["trusted_ips"]:
             pattern = re.compile(r"(  websecure:\n(?:.*\n)*?      trustedIPs:\n)((?:        - .*\n)+)")
             repl = lambda m: m.group(1) + "".join("        - " + q(x) + "\n" for x in s["trusted_ips"])

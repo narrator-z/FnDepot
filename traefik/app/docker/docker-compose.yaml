@@ -23,6 +23,7 @@ services:
       - "${wizard_cert_host_dir:-/usr/trim/var/trim_connect/ssls}:/cert:ro"
       - "/var/run/docker.sock:/var/run/docker.sock:ro"
       - "/etc/localtime:/etc/localtime:ro"
+      - "traefik-plugins:/plugins-storage"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     healthcheck:
@@ -72,3 +73,7 @@ services:
 networks:
   trim-default:
     external: true
+
+volumes:
+  traefik-plugins:
+    name: traefik-plugins

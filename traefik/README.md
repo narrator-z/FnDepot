@@ -15,8 +15,7 @@
 - **URL 总是带端口与别名**：总览、服务目录、App Center 建议 URL、自定义反代列表中的链接均带 Traefik HTTPS 入口端口（如 `:50443`），并按基础域名展开别名域名（如 `git.example.com → git.example.org`），提供主/别名一键复制。
 - **TCP 透传 HostSNI 预设自动生成**：首次获得合法飞牛主页域名（安装向导或配置生成时）自动补建一次预设 TCP 透传路由 `feiniu-grpc`（`websecure` 入口、`HostSNI` 匹配飞牛域名集合、`passthrough: true`、目标 `host.docker.internal:<fnos_https_port>`、优先级 100）。用户在「中间件」页删除该预设后不会重复自动补回（`tcp_preset_added` 标记持久化）；需要其他 TCP 透传仍可在同页手动添加。
 - **请求头别名防伪造**：静态入口 `traefik`、`web`、`websecure` 均配置 `http.aliasHeadersStrategy: delete`，消除 Traefik 3.8 启动时的 `aliasHeadersStrategy is not configured` 告警并防后端变量名规范化伪造头。
-- **外部插件默认关闭、按需声明**：Coraza WAF 与 xff-fix 均为默认关闭的可选插件。未开启对应开关时 `traefik.yaml` 不声明 `experimental.plugins`（Traefik 启动完全不下载插件）；开启哪个开关就只声明哪个插件。参考配置导入只自动合并 `cors` 等原生中间件参数，**不再自动开启** `waf_enabled` / `xff_fix_enabled`，避免 `plugins.traefik.io` 网络超时禁用插件后引发 `my-waf`file invalid middleware` 连锁报错。
-- **证书配对不依赖 openssl 命令**：自有证书上传改用 Python 内置 ssl 模块校验证书与私钥配对，兼容 alpine 无 openssl 环境。
+- **可用插件预先配置在静态配置中**：Coraza WAF（`coraza-http-wasm-traefik` v0.3.0）与 xff-fix（`xff-fix` v0.1.2）均预先声明在静态 `traefik.yaml` 的 `experimental.plugins` 中，并写入运行数据目录的 `data/traefik.yaml`，不随界面开关从静态配置移除。插件中间件 `my-waf` 与 `xff2realip` 也在动态中间件文件中预定义；全局链 `global-security` 是否引用它们由「中间件」页 `waf_enabled` / `xff_fix_enabled` 开关决定（默认关闭），因此开关切换属于动态文件热加载、无需重启 Traefik。即使插件下载失败导致插件被禁用，只要开关关闭、路由链未引用插件中间件，普通路由不受影响。
 - **TLS 模式切换与证书中心联动**：证书与 TLS 页支持四种模式切换（飞牛证书中心直挂 `fnos` / 自有证书 `custom` / ACME `acme` / 自签 `selfsigned`），单选高亮状态实时同步；点证书中心列表的「选用」会同步切到 `fnos` 模式并填入证书与私钥路径。
 - **全局中间件链**：生成器输出 `global-security`（避免与用户 `middlewares.yml` 的 `secure-headers` 重名冲突），默认应用到所有 HTTP 路由；全局开关可组合响应头/CORS、`xff2realip`（xff-fix 插件）、`my-waf`（Coraza WAF 插件）与 `strip-xff`（清除 `X-Forwarded-For`，后端报 `invalid_remote_addr` 时启用）。`no_default_headers` 或路由自定义中间件可退出默认全局链。
 - **可信 IP 正确保存**：入口页 `trusted_ips` 以数组提交给后端，并写入静态 `traefik.yaml` 的 `forwardedHeaders.trustedIPs`，不会再因类型不匹配（字符串 vs 数组）保存失败。
@@ -131,6 +130,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.7
+- 当前版本：2.3.8
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

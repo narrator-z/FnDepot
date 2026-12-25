@@ -218,7 +218,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.7' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    assert c == 200 and b'v2.3.8' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/traefik/' + f, admin=False)
         assert c == 200, (f, c)
@@ -251,14 +251,19 @@ def t_config_save_and_tls():
     tdoc = yaml.safe_load(ty)
     for ep in ('traefik', 'web', 'websecure'):
         assert tdoc['entryPoints'][ep]['http']['aliasHeadersStrategy'] == 'delete', (ep, tdoc['entryPoints'][ep])
-    assert not tdoc.get('experimental'), tdoc.get('experimental')
+    # 所有可用插件始终在静态 traefik.yaml 预配置；插件中间件预定义，但全局链只在开关开启时引用
+    assert set(tdoc['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}, tdoc['experimental']
+    mw_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
+    assert 'my-waf' in mw_off and 'xff2realip' in mw_off, list(mw_off)
+    assert 'my-waf' not in str(mw_off['global-security']) and 'xff2realip' not in str(mw_off['global-security']), mw_off['global-security']
     assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
     ty_on = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
-    assert list(ty_on['experimental']['plugins'].keys()) == ['coraza-http-wasm-traefik'], ty_on['experimental']
+    assert set(ty_on['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}, ty_on['experimental']
     mw_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
-    assert 'my-waf' in mw_on and 'xff2realip' not in mw_on
+    assert 'my-waf' in mw_on['global-security']['chain']['middlewares'] and 'xff2realip' not in mw_on['global-security']['chain']['middlewares'], mw_on['global-security']
     assert req('POST', '/app/traefik/api/config', body={'waf_enabled': False})[0] == 200
-    assert not yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text()).get('experimental')
+    ty_final = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
+    assert set(ty_final['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}
     for k in ('trusted_ips', 'domain_aliases', 'routes', 'middleware_profiles', 'tls_curves'):
         bad_val = {} if k == 'routes' else 'not-a-list'
         c, d = req('POST', '/app/traefik/api/config', body={k: bad_val})
@@ -532,11 +537,11 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.7' in mtext
+    assert 'version               = 2.3.8' in mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.7' in idx
+    assert 'v2.3.8' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:

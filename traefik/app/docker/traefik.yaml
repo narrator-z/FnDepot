@@ -66,8 +66,15 @@ providers:
     directory: "/data/dynamic"
     watch: true
 
-# 外部插件由生成器按开关输出（默认关闭；未启用时不声明插件，避免 plugins.traefik.io 下载超时禁用插件导致全局链失效）
-# __EXPERIMENTAL_PLUGINS__
+# 预置全部可用插件（静态配置，启动时统一加载；中间件是否进全局链由动态配置开关控制，支持免重启热切换）
+experimental:
+  plugins:
+    coraza-http-wasm-traefik:
+      moduleName: "github.com/jcchavezs/coraza-http-wasm-traefik"
+      version: "v0.3.0"
+    xff-fix:
+      moduleName: github.com/marcelfzr/traefik-xff-fix
+      version: v0.1.2
 
 log:
   level: INFO
