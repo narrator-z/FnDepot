@@ -10,7 +10,7 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "133.99KB",
+    "size": "135.28KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.7/traefik_all.fpk",
     "changelog": "自有证书上传改用 Python 内置 ssl 校验配对（不依赖容器内 openssl 命令，失败自动清理残留）；自动补建一次飞牛 HTTPS TCP 透传预设（HostSNI 指向飞牛主入口，删除后不复活）；静态配置三个入口开启 aliasHeadersStrategy: delete 消除请求头别名伪造告警；外部插件（Coraza WAF / xff-fix）默认关闭且参考导入不再自动开启插件开关，未启用时静态配置不声明插件避免 plugins.traefik.io 下载超时导致全局中间件失效；修复首次生成早于种子文件复制导致的 basic-auth / insecure-skip 重复定义告警"
   },
