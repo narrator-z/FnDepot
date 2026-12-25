@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import ssl
 import socket
 import subprocess
 import time
@@ -890,12 +891,14 @@ class Handler(BaseHTTPRequestHandler):
                 kp_path.write_text(kp, encoding="utf-8")
                 os.chmod(cp_path, 0o600)
                 os.chmod(kp_path, 0o600)
-                cert_md5 = subprocess.check_output(["openssl", "x509", "-noout", "-modulus", "-in", str(cp_path)], stderr=subprocess.DEVNULL).decode()
-                key_md5 = subprocess.check_output(["openssl", "rsa", "-noout", "-modulus", "-in", str(kp_path)], stderr=subprocess.DEVNULL).decode()
-                if cert_md5.strip() != key_md5.strip():
+                try:
+                    # Python 内置 _ssl（容器内自带 libssl），无需外部 openssl 二进制即可校验 PEM 与公私钥配对
+                    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                    ctx.load_cert_chain(str(cp_path), str(kp_path))
+                except Exception:
                     cp_path.unlink(missing_ok=True)
                     kp_path.unlink(missing_ok=True)
-                    raise ValueError("证书与私钥不匹配")
+                    raise ValueError("证书或私钥格式无效，或证书与私钥不匹配")
                 state["wizard_tls_mode"] = "custom"
                 state["wizard_cert_file"] = cf
                 state["wizard_key_file"] = kf
@@ -930,7 +933,9 @@ class Handler(BaseHTTPRequestHandler):
                     for u in preview["basic_auth_users"]:
                         if not any(x["user"] == u["user"] for x in state["basic_auth_users"]):
                             state["basic_auth_users"].append(u)
-                    state.update(preview["flags"])
+                    # 只自动合并纯原生中间件开关；插件类开关（waf/xff_fix）不随导入自动开启，避免外网插件下载失败拖垮全局链
+                    safe_flags = {k: v for k, v in (preview.get("flags") or {}).items() if k in ("cors_enabled", "cors_origins")}
+                    state.update(safe_flags)
                     return self._send(200, dict(regenerate(state), preview=preview))
                 return self._send(200, {"preview": preview})
             if rest == "/api/dynamic":

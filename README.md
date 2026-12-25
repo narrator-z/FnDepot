@@ -24,7 +24,7 @@
 
 | 应用 | 目录 | 版本 | 说明 | 状态 |
 |------|------|------|------|------|
-| **Traefik 反向代理** | `traefik/` | 2.3.6 | 轻量级反向代理 / 负载均衡，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
+| **Traefik 反向代理** | `traefik/` | 2.3.7 | 轻量级反向代理 / 负载均衡，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
 
@@ -223,9 +223,9 @@ bash scripts/build_fpk.sh chat2api chat2api all
 
 ## 已知问题
 
-### 1. Traefik 首次启动依赖外网拉取镜像与插件
+### 1. Traefik 镜像拉取与可选外部插件网络要求
 
-`traefik` 使用 `traefik:latest` 镜像，`traefik-ui` 使用 `python:3.12-alpine` 镜像；静态配置中启用了 `coraza-http-wasm-traefik` 与 `xff-fix` 两个插件，容器每次重建后会从 GitHub 拉取插件并缓存于容器层。若 NAS 访问 Docker Hub / GitHub 受限，请先在 Docker 设置中配置镜像加速并确保 GitHub 可达，首次启动就绪可能需要数十秒。
+应用需拉取 `traefik:latest` 与 `python:3.12-alpine` 镜像，Docker Hub 受限时请配置镜像加速。默认配置**不启用、不下载**外部 Traefik 插件（Coraza WAF 与 xff-fix 开关均默认关闭）；只有当你在「中间件」页主动开启这两个开关时，Traefik 才会尝试连接 `plugins.traefik.io` 与 GitHub 下载对应插件。若 NAS 无法访问这两个站点，请勿开启插件开关（开启后会因插件不可用导致引用它的全局链路由报错），清除 `X-Forwarded-For` 请改用原生的 `strip-xff` 开关（无需插件）。
 
 ### 2. Traefik 端口冲突与泛域名证书限制
 

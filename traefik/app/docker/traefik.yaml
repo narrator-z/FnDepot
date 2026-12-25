@@ -14,8 +14,12 @@ ping:
 entryPoints:
   traefik:
     address: ":8080"
+    http:
+      aliasHeadersStrategy: delete
   web:
     address: ":80"
+    http:
+      aliasHeadersStrategy: delete
     forwardedHeaders:
       trustedIPs:
         - "127.0.0.1/32"
@@ -27,6 +31,11 @@ entryPoints:
         - "fe80::/10"
   websecure:
     address: ":443"
+    http:
+      aliasHeadersStrategy: delete
+      middlewares:
+        - "secure-headers@file"
+      tls: {}
     forwardedHeaders:
       trustedIPs:
         - "127.0.0.1/32"
@@ -38,10 +47,6 @@ entryPoints:
         - "192.168.0.0/16"
         - "fd00::/8"
         - "fe80::/10"
-    http:
-      middlewares:
-        - "secure-headers@file"
-      tls: {}
 
 certificatesResolvers:
   letsencrypt:
@@ -61,15 +66,8 @@ providers:
     directory: "/data/dynamic"
     watch: true
 
-# 参考旧部署 /vol1/1000/docker/traefik-proxy 的插件配置；Traefik 启动时从 GitHub 拉取并缓存
-experimental:
-  plugins:
-    coraza-http-wasm-traefik:
-      moduleName: "github.com/jcchavezs/coraza-http-wasm-traefik"
-      version: "v0.3.0"
-    xff-fix:
-      moduleName: github.com/marcelfzr/traefik-xff-fix
-      version: v0.1.2
+# 外部插件由生成器按开关输出（默认关闭；未启用时不声明插件，避免 plugins.traefik.io 下载超时禁用插件导致全局链失效）
+# __EXPERIMENTAL_PLUGINS__
 
 log:
   level: INFO

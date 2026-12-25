@@ -186,6 +186,17 @@ def migrate_state(s):
         r.setdefault("priority", 10)
         if r.get("source") == "tcp":
             r["domains"] = [fnos_host]      # HostSNI 与飞牛主页一致
+    # 预设飞牛 HTTPS TCP 透传（HostSNI -> host.docker.internal:<fnos_https_port>）只自动补一次，用户删除后不复活
+    if not s.get("tcp_preset_added") and fnos_host and re.fullmatch(DOMAIN_RE, fnos_host):
+        if not any(r.get("source") == "tcp" and r.get("name") == "feiniu-grpc" for r in s["routes"]):
+            s["routes"].append({
+                "id": "tcp-feiniu-grpc", "name": "feiniu-grpc", "source": "tcp", "enabled": True,
+                "subdomain": "", "domains": [fnos_host], "path_prefix": "", "strip_prefix": False,
+                "target": "host.docker.internal:" + str(s.get("fnos_https_port") or "443"),
+                "entrypoints": ["websecure"], "tls": True, "passthrough": True, "priority": 100,
+                "middlewares": [], "servers_transport": "",
+            })
+        s["tcp_preset_added"] = True
     s.setdefault("middleware_profiles", [])
     return s
 
@@ -544,9 +555,9 @@ def gen_middlewares(s):
         if r.get("enabled") is not False:
             for m in (r.get("middlewares") or []):
                 referenced.add(str(m).replace("@file", ""))
-    if as_bool(s.get("xff_fix_enabled")) or "xff2realip" in referenced:
+    if as_bool(s.get("xff_fix_enabled")):
         lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-    if as_bool(s.get("waf_enabled")) or "my-waf" in referenced:
+    if as_bool(s.get("waf_enabled")):
         lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
     if as_bool(s.get("strip_xff_enabled")) or any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
@@ -696,6 +707,24 @@ def sync_static(pkg_docker, data_dir, s):
         text = src.read_text(encoding="utf-8")
         caserver = "https://acme-staging-v02.api.letsencrypt.org/directory" if s["wizard_acme_ca"] == "staging" else "https://acme-v02.api.letsencrypt.org/directory"
         text = text.replace("__ACME_CASERVER__", caserver)
+        plug_items = []
+        if as_bool(s.get("waf_enabled")):
+            plug_items += [
+                "    coraza-http-wasm-traefik:",
+                '      moduleName: "github.com/jcchavezs/coraza-http-wasm-traefik"',
+                '      version: "v0.3.0"',
+            ]
+        if as_bool(s.get("xff_fix_enabled")):
+            plug_items += [
+                "    xff-fix:",
+                "      moduleName: github.com/marcelfzr/traefik-xff-fix",
+                "      version: v0.1.2",
+            ]
+        if plug_items:
+            plug_block = "\n".join(["experimental:", "  plugins:"] + plug_items)
+        else:
+            plug_block = "# 未启用外部插件"
+        text = text.replace("# __EXPERIMENTAL_PLUGINS__", plug_block)
         if s["trusted_ips"]:
             pattern = re.compile(r"(  websecure:\n(?:.*\n)*?      trustedIPs:\n)((?:        - .*\n)+)")
             repl = lambda m: m.group(1) + "".join("        - " + q(x) + "\n" for x in s["trusted_ips"])
@@ -714,6 +743,11 @@ def main():
     s = load_state(data_dir)
     validate_state(s)
     save_state(data_dir, s)   # 落盘迁移后的结构
+    for seed_name in ("external-service.yml", "middlewares.yml"):
+        target = dynamic_dir / seed_name
+        src = pkg_docker / "dynamic" / seed_name
+        if not target.exists() and src.exists():
+            shutil.copy2(src, target)
     backup_generated(dynamic_dir)
     outputs = {
         "zz-generated-fnos.yml": gen_fnos(s),
@@ -727,11 +761,6 @@ def main():
     }
     for name, lines in outputs.items():
         write_file(dynamic_dir / name, lines if lines else ["# 当前未启用"])
-    for seed_name in ("external-service.yml", "middlewares.yml"):
-        target = dynamic_dir / seed_name
-        src = pkg_docker / "dynamic" / seed_name
-        if not target.exists() and src.exists():
-            shutil.copy2(src, target)
     sync_static(pkg_docker, data_dir, s)
     if s["wizard_tls_mode"] == "acme":
         (data_dir / "acme.json").touch(mode=0o600)

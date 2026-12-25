@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik",
     "platform": "all",
-    "version": "2.3.6",
+    "version": "2.3.7",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -11,8 +11,8 @@
     "install_type": "系统空间",
     "isdocker": "true",
     "size": "133.99KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.6/traefik_all.fpk",
-    "changelog": "修复更新后运行设置与历史配置丢失（移除重复 data-share 子目录避免多路径冒号串导致 /data 挂载错位，回调写入 docker/.env 锁定端口参数并自动读取既有配置）；作者与开发者统一为 narrator-z；Docker 分组默认折叠并在组头显示开放端口与组级已代理标记"
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.7/traefik_all.fpk",
+    "changelog": "自有证书上传改用 Python 内置 ssl 校验配对（不依赖容器内 openssl 命令，失败自动清理残留）；自动补建一次飞牛 HTTPS TCP 透传预设（HostSNI 指向飞牛主入口，删除后不复活）；静态配置三个入口开启 aliasHeadersStrategy: delete 消除请求头别名伪造告警；外部插件（Coraza WAF / xff-fix）默认关闭且参考导入不再自动开启插件开关，未启用时静态配置不声明插件避免 plugins.traefik.io 下载超时导致全局中间件失效；修复首次生成早于种子文件复制导致的 basic-auth / insecure-skip 重复定义告警"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

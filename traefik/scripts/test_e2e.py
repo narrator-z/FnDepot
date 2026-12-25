@@ -218,7 +218,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.6' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    assert c == 200 and b'v2.3.7' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/traefik/' + f, admin=False)
         assert c == 200, (f, c)
@@ -247,6 +247,18 @@ def t_config_save_and_tls():
     assert_yaml_outputs()
     ty = (ROOT / 'data' / 'traefik.yaml').read_text()
     assert_true('192.0.2.10/32' in ty, 'trusted_ips not written to traefik.yaml')
+    # aliasHeadersStrategy configured on all entrypoints; no plugins declared by default
+    tdoc = yaml.safe_load(ty)
+    for ep in ('traefik', 'web', 'websecure'):
+        assert tdoc['entryPoints'][ep]['http']['aliasHeadersStrategy'] == 'delete', (ep, tdoc['entryPoints'][ep])
+    assert not tdoc.get('experimental'), tdoc.get('experimental')
+    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
+    ty_on = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
+    assert list(ty_on['experimental']['plugins'].keys()) == ['coraza-http-wasm-traefik'], ty_on['experimental']
+    mw_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
+    assert 'my-waf' in mw_on and 'xff2realip' not in mw_on
+    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': False})[0] == 200
+    assert not yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text()).get('experimental')
     for k in ('trusted_ips', 'domain_aliases', 'routes', 'middleware_profiles', 'tls_curves'):
         bad_val = {} if k == 'routes' else 'not-a-list'
         c, d = req('POST', '/app/traefik/api/config', body={k: bad_val})
@@ -275,6 +287,18 @@ check('Config save: trusted_ips array, type checks, TLS switch persist, negative
 
 # ---------- 5. Routes & middleware profiles ----------
 def t_routes_and_mw():
+    # Preset TCP passthrough auto-added once, and not resurrected after deletion
+    _, st0 = req('GET', '/app/traefik/api/config')
+    preset = [r for r in st0['routes'] if r.get('source') == 'tcp' and r.get('name') == 'feiniu-grpc']
+    assert_eq(len(preset), 1, st0['routes'])
+    assert st0['tcp_preset_added'] is True
+    tb0 = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-tcp.yml').read_text())
+    assert tb0['tcp']['routers']['feiniu-grpc']['tls']['passthrough'] is True, tb0
+    assert 'HostSNI(' in tb0['tcp']['routers']['feiniu-grpc']['rule'], tb0
+    assert req('POST', '/app/traefik/api/routes/delete', body={'id': preset[0]['id']})[0] == 200
+    assert req('POST', '/app/traefik/api/reload', body={})[0] == 200
+    _, st_del = req('GET', '/app/traefik/api/config')
+    assert all(r['name'] != 'feiniu-grpc' for r in st_del['routes']), st_del['routes']
     c, d = req('POST', '/app/traefik/api/middlewares', body={'profile': {'name': 'my-hdr', 'type': 'headers', 'headers': {'X-Test': '1'}}})
     assert_eq(c, 200, d)
     mwy = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())
@@ -364,8 +388,20 @@ def t_auth_and_certs():
     assert not (ROOT / 'data/certificates/mismatch.crt').exists() and not (ROOT / 'data/certificates/mismatch.key').exists()
     assert req('POST', '/app/traefik/api/certs', body={'certFile': '../evil.crt', 'keyFile': 'k.key', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
     assert req('POST', '/app/traefik/api/certs', body={'certFile': 'same.pem', 'keyFile': 'same.pem', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
-    c, d = req('POST', '/app/traefik/api/certs', body={'certFile': 'my.crt', 'keyFile': 'my.key', 'certPem': cp_a, 'keyPem': kp_a})
-    assert_eq(c, 200, d)
+    orig_co = server.subprocess.check_output
+    def no_openssl_cli(*a, **k):
+        if a and isinstance(a[0], (list, tuple)) and 'openssl' in str(a[0][0]):
+            raise FileNotFoundError(2, 'No such file or directory', 'openssl')
+        return orig_co(*a, **k)
+    server.subprocess.check_output = no_openssl_cli
+    try:
+        c, d = req('POST', '/app/traefik/api/certs', body={'certFile': 'my.crt', 'keyFile': 'my.key', 'certPem': cp_a, 'keyPem': kp_a})
+        assert_eq(c, 200, d)
+        c2, d2 = req('POST', '/app/traefik/api/certs', body={'certFile': 'bad.crt', 'keyFile': 'bad.key', 'certPem': cp_a, 'keyPem': kp_b})
+        assert_eq(c2, 400, d2)
+        assert not (ROOT / 'data/certificates/bad.crt').exists()
+    finally:
+        server.subprocess.check_output = orig_co
     _, st = req('GET', '/app/traefik/api/config')
     assert st['wizard_tls_mode'] == 'custom' and st['wizard_cert_file'] == 'my.crt' and st['wizard_key_file'] == 'my.key'
     assert (os.stat(ROOT / 'data/certificates/my.key').st_mode & 0o777) == 0o600
@@ -401,6 +437,12 @@ def t_dynamic_import_misc():
     _, st_after = req('GET', '/app/traefik/api/config')
     assert_eq(len(st_after['routes']), len(st_mid['routes']), 'repeated import duplicated routes')
     for r in list(st_after['routes']):
+        req('POST', '/app/traefik/api/routes/delete', body={'id': r['id']})
+    ref_waf = ref + '  middlewares:\n    secure-headers:\n      chain:\n        middlewares:\n          - my-waf\n          - xff\n'
+    assert req('POST', '/app/traefik/api/reference/import', body={'content': ref_waf, 'apply': True})[0] == 200
+    _, st_imp = req('GET', '/app/traefik/api/config')
+    assert st_imp['waf_enabled'] is False and st_imp['xff_fix_enabled'] is False, (st_imp['waf_enabled'], st_imp['xff_fix_enabled'])
+    for r in list(st_imp['routes']):
         req('POST', '/app/traefik/api/routes/delete', body={'id': r['id']})
 
     c, m1 = req('GET', '/app/traefik/api/appcenter/map?port=18090&path=&url=&mode=subdomain')
@@ -490,11 +532,11 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.6' in mtext
+    assert 'version               = 2.3.7' in mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.6' in idx
+    assert 'v2.3.7' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:

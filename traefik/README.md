@@ -13,6 +13,10 @@
   - 未打标签容器可通过 SPA 生成文件路由；统一走 `trim-default` 网络（同网络容器名 + 内部端口直连，其余 `host.docker.internal` + 发布端口）。
   - Docker 列表按 `com.docker.compose.project` 分组，**默认折叠**；折叠状态下组头仍显示组名、容器数、**组内开放端口汇总**（已排序去重，优先宿主发布端口、无发布端口时显示容器端口）与**组级代理标记**（组内任意一个容器已启用反代或已启用标签路由即标记绿色「已代理」，否则为「未代理」）。点击「展开 / 收起」切换明细；输入筛选关键词时命中的分组自动展开。
 - **URL 总是带端口与别名**：总览、服务目录、App Center 建议 URL、自定义反代列表中的链接均带 Traefik HTTPS 入口端口（如 `:50443`），并按基础域名展开别名域名（如 `git.example.com → git.example.org`），提供主/别名一键复制。
+- **TCP 透传 HostSNI 预设自动生成**：首次获得合法飞牛主页域名（安装向导或配置生成时）自动补建一次预设 TCP 透传路由 `feiniu-grpc`（`websecure` 入口、`HostSNI` 匹配飞牛域名集合、`passthrough: true`、目标 `host.docker.internal:<fnos_https_port>`、优先级 100）。用户在「中间件」页删除该预设后不会重复自动补回（`tcp_preset_added` 标记持久化）；需要其他 TCP 透传仍可在同页手动添加。
+- **请求头别名防伪造**：静态入口 `traefik`、`web`、`websecure` 均配置 `http.aliasHeadersStrategy: delete`，消除 Traefik 3.8 启动时的 `aliasHeadersStrategy is not configured` 告警并防后端变量名规范化伪造头。
+- **外部插件默认关闭、按需声明**：Coraza WAF 与 xff-fix 均为默认关闭的可选插件。未开启对应开关时 `traefik.yaml` 不声明 `experimental.plugins`（Traefik 启动完全不下载插件）；开启哪个开关就只声明哪个插件。参考配置导入只自动合并 `cors` 等原生中间件参数，**不再自动开启** `waf_enabled` / `xff_fix_enabled`，避免 `plugins.traefik.io` 网络超时禁用插件后引发 `my-waf`file invalid middleware` 连锁报错。
+- **证书配对不依赖 openssl 命令**：自有证书上传改用 Python 内置 ssl 模块校验证书与私钥配对，兼容 alpine 无 openssl 环境。
 - **TLS 模式切换与证书中心联动**：证书与 TLS 页支持四种模式切换（飞牛证书中心直挂 `fnos` / 自有证书 `custom` / ACME `acme` / 自签 `selfsigned`），单选高亮状态实时同步；点证书中心列表的「选用」会同步切到 `fnos` 模式并填入证书与私钥路径。
 - **全局中间件链**：生成器输出 `global-security`（避免与用户 `middlewares.yml` 的 `secure-headers` 重名冲突），默认应用到所有 HTTP 路由；全局开关可组合响应头/CORS、`xff2realip`（xff-fix 插件）、`my-waf`（Coraza WAF 插件）与 `strip-xff`（清除 `X-Forwarded-For`，后端报 `invalid_remote_addr` 时启用）。`no_default_headers` 或路由自定义中间件可退出默认全局链。
 - **可信 IP 正确保存**：入口页 `trusted_ips` 以数组提交给后端，并写入静态 `traefik.yaml` 的 `forwardedHeaders.trustedIPs`，不会再因类型不匹配（字符串 vs 数组）保存失败。
@@ -73,6 +77,7 @@
   -> Traefik /api/rawdata 回读状态
 ```
 
+- 种子文件 `external-service.yml`、`middlewares.yml` **在生成 zz-generated-*.yml 之前**先复制到数据目录，使外部同名中间件/serversTransports（basic-auth、insecure-skip）检测在首次生成就生效，不再出现 already configured 重复定义告警。
 - 8 个生成文件：`zz-generated-fnos.yml`、`zz-generated-wildcard.yml`、`zz-generated-redirect.yml`、`zz-generated-tls.yml`、`zz-generated-middlewares.yml`、`zz-generated-dashboard.yml`、`zz-generated-routes.yml`、`zz-generated-tcp.yml`（无内容时写注释占位，仍是合法目录项）。
 - 种子文件 `external-service.yml`、`middlewares.yml` 只在首次生成时从包内 `docker/dynamic/` 复制，后续升级与重生成不覆盖；若外部文件已定义 `basic-auth` / `insecure-skip` / `secure-headers`（4 空格缩进），生成器自动跳过同名中间件避免 Traefik `already configured` 冲突。
 - 数据目录同时保存自动备份（`backups/`）与手动动态文件编辑前的快照（`backups/dynamic-edit-*`）。
@@ -89,7 +94,7 @@
 
 - `config/privilege` 保持 `run-as=package`（宿主专用用户 `traefik`）；`config/resource` 声明文件 API scope、单一顶级 `data-share` 与 `docker-project`。
 - 统一网关接口要求 `X-Trim-Userid`，写接口与 `/api/config` 读取要求 `X-Trim-Isadmin=true`；只读目录 `/dir` 与伪造 `Isadmin` 头（无 Userid）一律拒绝。
-- 静态文件与动态文件名做白名单与 realpath 边界检查（拒绝 `..`、Tab、CRLF、覆盖 `zz-generated-*`）；证书上传校验文件名、大小、PEM 头与 openssl 公钥配对，私钥权限 0600，不匹配时自动清理残留。
+- 静态文件与动态文件名做白名单与 realpath 边界检查（拒绝 `..`、Tab、CRLF、覆盖 `zz-generated-*`）；证书上传校验文件名、大小、PEM 头，并使用 Python 内置 ssl 模块校验证书与私钥配对（不依赖 alpine 容器内 openssl 命令），私钥权限 0600，不匹配或无效时返回 400 并自动清理残留文件。
 - `docker.sock` 以 `:ro` 文件方式挂载（Unix Socket 的 `:ro` 不限制 HTTP 方法）：用于读取容器列表发现端口，以及通过 HTTP `POST /containers/traefik/restart` 重启数据面容器。
 - 飞牛证书中心目录 `/usr/trim/var/trim_connect/ssls` 仅以 `:ro` 挂载到 `traefik` 容器 `/cert`；`traefik-ui` 不挂载该目录，仅在自己管理的 `/data/certificates` 中写入用户上传的自有证书。
 - `TRIM_API_TOKEN` 等敏感变量不落盘、不返回前端；文档与默认配置不写入任何真实域名或公网信息。
@@ -126,6 +131,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.6
+- 当前版本：2.3.7
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

@@ -494,8 +494,8 @@ function pageMiddlewares() {
     '<h3>全局中间件链</h3>' +
     '<p class="sub">应用到所有 HTTP 路由（默认开启）；某个路由需单独调整时，到上方该路由的中间件勾选中取消“global-security（全局）”或另选其他项。</p>' +
     '<label class="check"><input type="checkbox" id="cors_enabled" ' + (cfg.cors_enabled ? "checked" : "") + '> CORS 响应头</label>' +
-    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件（真实客户端 IP）</label>' +
-    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件</label>' +
+    '<label class="check"><input type="checkbox" id="xff_fix_enabled" ' + (cfg.xff_fix_enabled ? "checked" : "") + '> xff-fix 插件（真实客户端 IP；需能访问 plugins.traefik.io 与 GitHub，默认关闭）</label>' +
+    '<label class="check"><input type="checkbox" id="waf_enabled" ' + (cfg.waf_enabled ? "checked" : "") + '> Coraza WAF 插件（需能访问 plugins.traefik.io 与 GitHub，默认关闭；内网/无外网环境请勿开启）</label>' +
     '<label class="check"><input type="checkbox" id="strip_xff_enabled" ' + (cfg.strip_xff_enabled ? "checked" : "") + '> strip-xff（全局清除 X-Forwarded-For；后端报 invalid_remote_addr 时启用）</label>' +
     '<button id="saveCfg">' + esc(tr("save")) + '</button></div>' +
     '<div class="card"><h2>TCP 透传（HostSNI 与飞牛主页一致）</h2><div class="item-list">' +
