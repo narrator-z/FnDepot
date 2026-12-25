@@ -10,7 +10,7 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "134.68KB",
+    "size": "136.13KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.9/traefik_all.fpk",
     "changelog": "飞牛主页反代上游按系统设置自动选择：强制 HTTPS 关闭且未禁用 HTTP 时直接用 HTTP 主入口（不再因后端强跳 HTTPS 造成重定向问题），仅禁用 HTTP（或强制 HTTPS 开启）时使用 HTTPS 主入口；新增插件守护自检，插件下载失败导致 WAF/xff-fix 中间件不可用时自动关闭对应开关并热重载恢复路由，总览页提示原因"
   },
