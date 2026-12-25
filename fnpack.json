@@ -10,7 +10,7 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "136.13KB",
+    "size": "136.77KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.10/traefik_all.fpk",
     "changelog": "关闭 HTTPS Only 时反代路由同时监听 HTTP 与 HTTPS 双入口直连（不再只挂 HTTPS 导致 HTTP 无法访问或跳转），开启时高优先级 301 跳 HTTPS；修复自签/ACME 模式 zz-generated-tls.yml 缺少 tls 根键导致 TLS 版本设置未挂到 options.default 的问题；Dashboard 链接改为不带 /dashboard 的根地址（自动 301 跳转）"
   },
