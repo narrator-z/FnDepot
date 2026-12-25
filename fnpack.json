@@ -10,7 +10,7 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "134.17KB",
+    "size": "134.08KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.5/traefik_all.fpk",
     "changelog": "修复可信 IP（trusted_ips）保存时报类型错误；修复证书页 TLS 模式无法切换及「选用证书」后选中态不同步；Docker 分组标题去掉冗余前缀并支持收起/展开"
   },
