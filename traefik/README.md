@@ -15,7 +15,7 @@
 - **URL 总是带端口与别名**：总览、服务目录、App Center 建议 URL、自定义反代列表中的链接均带 Traefik HTTPS 入口端口（如 `:50443`），并按基础域名展开别名域名（如 `git.example.com → git.example.org`），提供主/别名一键复制。
 - **TCP 透传 HostSNI 预设自动生成**：首次获得合法飞牛主页域名（安装向导或配置生成时）自动补建一次预设 TCP 透传路由 `feiniu-grpc`（`websecure` 入口、`HostSNI` 匹配飞牛域名集合、`passthrough: true`、目标 `host.docker.internal:<fnos_https_port>`、优先级 100）。用户在「中间件」页删除该预设后不会重复自动补回（`tcp_preset_added` 标记持久化）；需要其他 TCP 透传仍可在同页手动添加。
 - **请求头别名防伪造**：静态入口 `traefik`、`web`、`websecure` 均配置 `http.aliasHeadersStrategy: delete`，消除 Traefik 3.8 启动时的 `aliasHeadersStrategy is not configured` 告警并防后端变量名规范化伪造头。
-- **可用插件预先配置在静态配置中**：Coraza WAF（`coraza-http-wasm-traefik` v0.3.0）与 xff-fix（`xff-fix` v0.1.2）均预先声明在静态 `traefik.yaml` 的 `experimental.plugins` 中，并写入运行数据目录的 `data/traefik.yaml`，不随界面开关从静态配置移除。插件中间件 `my-waf` 与 `xff2realip` 也在动态中间件文件中预定义；全局链 `global-security` 是否引用它们由「中间件」页 `waf_enabled` / `xff_fix_enabled` 开关决定（默认关闭），因此开关切换属于动态文件热加载、无需重启 Traefik。即使插件下载失败导致插件被禁用，只要开关关闭、路由链未引用插件中间件，普通路由不受影响。
+- **可用插件预先配置在静态配置中**：Coraza WAF（`coraza-http-wasm-traefik` v0.3.0）与 xff-fix（`xff-fix` v0.1.2）均预先声明在静态 `traefik.yaml` 的 `experimental.plugins` 中，并写入运行数据目录的 `data/traefik.yaml`，不随界面开关从静态配置移除。插件中间件 `my-waf` 与 `xff2realip` 也在动态中间件文件中预定义；全局链 `global-security` 是否引用它们由「中间件」页 `waf_enabled` / `xff_fix_enabled` 开关决定（默认关闭），因此开关切换属于动态文件热加载、无需重启 Traefik。即使插件下载失败导致插件被禁用，只要开关关闭、路由链未引用插件中间件，普通路由不受影响。此外控制面内置插件守护自检（启动后延迟判定、每 20 秒检查一次）：若 WAF/xff-fix 开关处于开启但 Traefik 回读的对应插件中间件不可用（如 plugins.traefik.io 下载超时），会自动关闭对应开关、重生成配置并热恢复受影响路由，同时在总览告警中说明原因（网络恢复后手动重开且插件正常加载时提示自动消除）。
 - **TLS 模式切换与证书中心联动**：证书与 TLS 页支持四种模式切换（飞牛证书中心直挂 `fnos` / 自有证书 `custom` / ACME `acme` / 自签 `selfsigned`），单选高亮状态实时同步；点证书中心列表的「选用」会同步切到 `fnos` 模式并填入证书与私钥路径。
 - **全局中间件链**：生成器输出 `global-security`（避免与用户 `middlewares.yml` 的 `secure-headers` 重名冲突），默认应用到所有 HTTP 路由；全局开关可组合响应头/CORS、`xff2realip`（xff-fix 插件）、`my-waf`（Coraza WAF 插件）与 `strip-xff`（清除 `X-Forwarded-For`，后端报 `invalid_remote_addr` 时启用）。`no_default_headers` 或路由自定义中间件可退出默认全局链。
 - **可信 IP 正确保存**：入口页 `trusted_ips` 以数组提交给后端，并写入静态 `traefik.yaml` 的 `forwardedHeaders.trustedIPs`，不会再因类型不匹配（字符串 vs 数组）保存失败。
@@ -25,6 +25,7 @@
   - `config_callback` 将向导与「运行设置」环境变量合并进 `state.json`（其中 `domain_aliases` 文本框的逗号/换行分隔字符串自动转为数组），并原子写入 `docker/.env` 固定 `http_port`、`https_port`、`wizard_cert_host_dir`、`wizard_tz`、`wizard_acme_email`，防止后续 `docker-project` 启动或重建时端口回落到默认 80/443。
   - 基础域名允许暂时留空，生成器仍产出可启动的最小配置，界面提示补填。
 - **别名域名全覆盖**：与基础域名同级的别名作为等价替代域名，自动展开到所有路由、飞牛主页、泛域名、Dashboard 与 TCP `HostSNI`，路径前缀规则用括号保证优先级正确。
+- **飞牛主页反代上游自动选择**：直接读取飞牛网关配置（`network_gateway_setting.conf`）：当「强制 HTTPS」关闭且 HTTP 主入口可用时，`fnos-system-http`（web）与 `fnos-system-https`（websecure，终止于 Traefik TLS）都直接反代到 `http://host.docker.internal:<HTTP主入口端口>`，不再经 HTTPS 后端二次跳转；仅当 HTTP 被禁用（`schema.http` 缺失/无端口）或「强制 HTTPS」开启时，才反代到 `https://host.docker.internal:<HTTPS主入口端口>`（带 `fnos-skip-tls` 传输）。总览页目标地址同步显示实际所选上游。
 - **TLS 最低版本可选**：入口页下拉选择 TLS 1.0 / 1.1 / 1.2 / 1.3，默认 `VersionTLS11`；曲线默认后量子优先列表。
 - **远程 Dashboard**：访问地址带实际 HTTPS 入口端口（如 `https://traefik.example.com:50443/dashboard`）；路由覆盖 `/dashboard` 与 `/api`，根路径 `/` 自动 301 跳转 `/dashboard/`，别名域名同样生效；密码哈希使用 Python `crypt` bcrypt 或 openssl apr1（不依赖容器内 openssl 二进制）。
 
@@ -130,6 +131,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.8
+- 当前版本：2.3.9
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

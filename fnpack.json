@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik",
     "platform": "all",
-    "version": "2.3.8",
+    "version": "2.3.9",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -11,8 +11,8 @@
     "install_type": "系统空间",
     "isdocker": "true",
     "size": "134.68KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.8/traefik_all.fpk",
-    "changelog": "全部可用外部插件（Coraza WAF、xff-fix）预先写入静态 traefik.yaml 并在启动时加载，不再随界面开关增删静态插件声明；两个插件中间件预设同步预定义，是否加入全局链由开关动态控制（免重启热切换）；traefik 容器新增 traefik-plugins 命名卷持久化 /plugins-storage 插件缓存"
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vtraefik-2.3.9/traefik_all.fpk",
+    "changelog": "飞牛主页反代上游按系统设置自动选择：强制 HTTPS 关闭且未禁用 HTTP 时直接用 HTTP 主入口（不再因后端强跳 HTTPS 造成重定向问题），仅禁用 HTTP（或强制 HTTPS 开启）时使用 HTTPS 主入口；新增插件守护自检，插件下载失败导致 WAF/xff-fix 中间件不可用时自动关闭对应开关并热重载恢复路由，总览页提示原因"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

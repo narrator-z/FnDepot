@@ -218,7 +218,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.8' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    assert c == 200 and b'v2.3.9' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/traefik/' + f, admin=False)
         assert c == 200, (f, c)
@@ -254,7 +254,7 @@ def t_config_save_and_tls():
     # 所有可用插件始终在静态 traefik.yaml 预配置；插件中间件预定义，但全局链只在开关开启时引用
     assert set(tdoc['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}, tdoc['experimental']
     mw_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
-    assert 'my-waf' in mw_off and 'xff2realip' in mw_off, list(mw_off)
+    assert 'my-waf' not in mw_off and 'xff2realip' not in mw_off, list(mw_off)
     assert 'my-waf' not in str(mw_off['global-security']) and 'xff2realip' not in str(mw_off['global-security']), mw_off['global-security']
     assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
     ty_on = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
@@ -537,16 +537,58 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.8' in mtext
+    assert 'version               = 2.3.9' in mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.8' in idx
+    assert 'v2.3.9' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:
         assert (app_dir / rel).read_bytes() == (TDIR / 'app' / rel).read_bytes(), rel + ' differs from source'
 check('Clean fpk build, unpack verification of version and byte-identical files', t_fpk_build)
+
+# ---------- Extra E2E: fnOS upstream selection & plugin self-heal guard ----------
+def t_fnos_upstream_and_guard():
+    sys.path.insert(0, str(TDIR / 'app/server'))
+    import generate_config as g
+    _, st_base = req('GET', '/app/traefik/api/config')
+    st_copy = dict(st_base, wizard_base_domain='example.com', wizard_fnos_host='fn.example.com', domain_aliases=[], http_port='50080', https_port='50443')
+    old_fgs = g.fnos_gateway_setting
+    try:
+        g.fnos_gateway_setting = lambda: {'schema': {'http': {'port': 16666}, 'https': {'port': 56667}}, 'force_https': False}
+        f1 = yaml.safe_load(chr(10).join(g.gen_fnos(st_copy)))
+        svcs = f1['http']['services']
+        assert svcs['fnos-system-http']['loadBalancer']['servers'][0]['url'] == 'http://host.docker.internal:16666', svcs
+        assert svcs['fnos-system-https']['loadBalancer']['servers'][0]['url'] == 'http://host.docker.internal:16666', svcs
+        assert 'serversTransport' not in svcs['fnos-system-https']['loadBalancer'], svcs['fnos-system-https']
+        g.fnos_gateway_setting = lambda: {'schema': {'https': {'port': 56667}}, 'force_https': False}
+        f2 = yaml.safe_load(chr(10).join(g.gen_fnos(st_copy)))
+        svcs2 = f2['http']['services']
+        assert svcs2['fnos-system-http']['loadBalancer']['servers'][0]['url'] == 'https://host.docker.internal:56667', svcs2
+        assert svcs2['fnos-system-http']['loadBalancer']['serversTransport'] == 'fnos-skip-tls', svcs2['fnos-system-http']
+        g.fnos_gateway_setting = lambda: {'schema': {'http': {'port': 16666}, 'https': {'port': 56667}}, 'force_https': True}
+        f3 = yaml.safe_load(chr(10).join(g.gen_fnos(st_copy)))
+        assert f3['http']['services']['fnos-system-https']['loadBalancer']['servers'][0]['url'] == 'https://host.docker.internal:56667'
+    finally:
+        g.fnos_gateway_setting = old_fgs
+
+    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
+    orig_mw_status = server._traefik_mw_status
+    server._traefik_mw_status = lambda: (True, {'my-waf@file': {'status': 'disabled', 'error': ['plugin not loaded']}})
+    try:
+        healed = server._plugin_guard_check()
+    finally:
+        server._traefik_mw_status = orig_mw_status
+    assert healed is True, 'plugin guard should have auto-disabled broken waf toggle'
+    st_after = json.loads((ROOT / 'data/state.json').read_text())
+    assert st_after['waf_enabled'] is False and st_after.get('plugin_guard_note'), st_after
+    mw_final = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
+    assert 'my-waf' not in mw_final and 'my-waf' not in str(mw_final['global-security']), mw_final
+    c, ov = req('GET', '/app/traefik/api/overview')
+    assert c == 200 and any('自动关闭' in a.get('text', '') for a in ov.get('alerts', [])), ov.get('alerts')
+    assert server._plugin_guard_check() is False
+check('fnOS upstream scheme selection + WAF plugin failure self-heal', t_fnos_upstream_and_guard)
 
 srv.shutdown()
 fake_docker.shutdown()

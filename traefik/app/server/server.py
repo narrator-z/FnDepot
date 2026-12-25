@@ -11,6 +11,7 @@ import shutil
 import ssl
 import socket
 import subprocess
+import threading
 import time
 import sys
 import urllib.parse
@@ -517,7 +518,7 @@ def proxies_summary(state, fnos, raw, disc=None):
         out.append({
             "id": "fnos", "source": "fnos", "name": "fnos-system", "enabled": True,
             "domains": gen.fnos_domains(state), "path_prefix": "",
-            "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
+            "target": gen.fnos_proxy_backend(state)[3],
             "middlewares": ["global-security@file"], "priority": 1,
             "active": any(r.startswith("fnos-system-https@") for r in raw.get("routers", [])),
         })
@@ -526,7 +527,7 @@ def proxies_summary(state, fnos, raw, disc=None):
         out.append({
             "id": "wildcard", "source": "wildcard", "name": "wildcard-catchall", "enabled": True,
             "domains": ["*." + b for b in bases], "path_prefix": "",
-            "target": "https://host.docker.internal:" + str(state.get("fnos_https_port")),
+            "target": gen.fnos_proxy_backend(state)[3],
             "middlewares": ["global-security@file"], "priority": 1,
             "active": any(r.startswith("wildcard-catchall@") for r in raw.get("routers", [])),
         })
@@ -593,7 +594,62 @@ def alerts(state, fnos, raw, disc):
         out.append({"level": "warn", "text": "Traefik 管理 API 暂不可用（容器可能未就绪）"})
     if not disc.get("ok"):
         out.append({"level": "warn", "text": "Docker 服务发现不可用"})
+    if state.get("plugin_guard_note"):
+        out.append({"level": "warn", "text": str(state["plugin_guard_note"])})
     return out
+
+
+def _traefik_mw_status():
+    code, data = http_get("http://traefik:8080/api/rawdata")
+    if code != 200 or not isinstance(data, dict):
+        return False, {}
+    return True, (data.get("middlewares") or {})
+
+
+def _plugin_guard_check():
+    """插件下载失败导致插件中间件不可用时，自动关闭对应开关并重建配置，避免全局链拖垮所有路由。"""
+    state = gen.load_state(DATA)
+    need_waf = gen.as_bool(state.get("waf_enabled"), False)
+    need_xff = gen.as_bool(state.get("xff_fix_enabled"), False)
+    if not need_waf and not need_xff:
+        return False
+    ok, mws = _traefik_mw_status()
+    if not ok:
+        return False
+
+    def mw_ok(name):
+        item = mws.get(name)
+        return isinstance(item, dict) and item.get("status") == "enabled" and not item.get("error")
+
+    bad = []
+    if need_waf and not mw_ok("my-waf@file"):
+        state["waf_enabled"] = False
+        bad.append("Coraza WAF")
+    if need_xff and not mw_ok("xff2realip@file"):
+        state["xff_fix_enabled"] = False
+        bad.append("xff-fix")
+    if not bad:
+        if state.get("plugin_guard_note"):
+            state.pop("plugin_guard_note", None)
+            gen.save_state(DATA, state)
+        return False
+    state["plugin_guard_note"] = "、".join(bad) + " 插件下载失败（需访问 plugins.traefik.io），已自动关闭对应插件开关以恢复路由；如需启用请先确保插件源可达"
+    try:
+        regenerate(state)
+    except Exception as e:
+        print("plugin_guard regenerate failed: %s" % e, file=sys.stderr)
+        return False
+    return True
+
+
+def _plugin_guard_loop():
+    time.sleep(12)  # 等 Traefik 完成启动插件加载判定（默认超时约 10s）
+    while True:
+        try:
+            _plugin_guard_check()
+        except Exception as e:
+            print("plugin_guard error: %s" % e, file=sys.stderr)
+        time.sleep(20)
 
 
 def regenerate(state):
@@ -960,6 +1016,7 @@ class UnixHTTPServer(ThreadingHTTPServer):
 
 
 def main():
+    threading.Thread(target=_plugin_guard_loop, daemon=True).start()
     DATA.mkdir(parents=True, exist_ok=True)
     if SOCKET_PATH.exists():
         SOCKET_PATH.unlink()

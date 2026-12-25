@@ -418,28 +418,55 @@ def fnos_domains(s):
     return domains
 
 
+def fnos_gateway_setting():
+    for p in ("/host/fnos-setting.json", "/usr/trim/etc/network_gateway_setting.conf"):
+        try:
+            data = json.loads(Path(p).read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            continue
+    return {}
+
+
+def fnos_proxy_backend(s):
+    """飞牛主页反代上游选择：强制 HTTPS 关且 HTTP 未禁用 -> HTTP 主入口；禁用 HTTP（或强制 HTTPS 开）-> HTTPS 主入口。
+    返回 (scheme, http_port, https_port, backend_url, skip_tls_verify)。
+    """
+    st = fnos_gateway_setting()
+    schema = st.get("schema") or {}
+    h = schema.get("http") if isinstance(schema.get("http"), dict) else {}
+    hs = schema.get("https") if isinstance(schema.get("https"), dict) else {}
+    hp = str(h.get("port") or s.get("fnos_http_port") or "5666")
+    sp = str(hs.get("port") or s.get("fnos_https_port") or "5667")
+    http_disabled = (not h or not h.get("port")) or st.get("disable_http") is True or st.get("http_enabled") is False
+    use_http = (not st.get("force_https")) and (not http_disabled)
+    if use_http:
+        return "http", hp, sp, "http://host.docker.internal:" + hp, False
+    return "https", hp, sp, "https://host.docker.internal:" + sp, True
+
+
 def gen_fnos(s):
     if not as_bool(s["fnos_proxy_enabled"], True):
         return []
     domains = fnos_domains(s)
     if not domains:
         return []   # 无域名时不生成无 rule 的无效路由
-    lines = ["# 飞牛(FnOS) 系统主页反代 —— 由统一生成器产出", "http:", "  routers:"]
-    for proto, ep, port in (("http", "web", s["fnos_http_port"]), ("https", "websecure", s["fnos_https_port"])):
+    scheme, hp, sp, url, skip_tls = fnos_proxy_backend(s)
+    lines = ["# 飞牛(FnOS) 系统主页反代（上游模式: " + scheme + "）—— 由统一生成器产出", "http:", "  routers:"]
+    for proto, ep in (("http", "web"), ("https", "websecure")):
         lines += ["    fnos-system-" + proto + ":", "      entryPoints: [" + ep + "]"]
-        if domains:
-            lines += ["      rule: " + q(host_rule(domains))]
+        lines += ["      rule: " + q(host_rule(domains))]
         lines += ["      service: fnos-system-" + proto, "      middlewares:", "        - global-security@file"]
         if proto == "https":
             lines += route_tls(s)
         lines += ["      priority: 1", ""]
     lines += ["  services:"]
-    lines += ["    fnos-system-http:", "      loadBalancer:", "        servers:",
-              "          - url: " + q("http://host.docker.internal:" + s["fnos_http_port"]),
-              "        passHostHeader: true", ""]
-    lines += ["    fnos-system-https:", "      loadBalancer:", "        serversTransport: fnos-skip-tls",
-              "        servers:", "          - url: " + q("https://host.docker.internal:" + s["fnos_https_port"]),
-              "        passHostHeader: true", ""]
+    for proto in ("http", "https"):
+        lines += ["    fnos-system-" + proto + ":", "      loadBalancer:"]
+        if skip_tls:
+            lines += ["        serversTransport: fnos-skip-tls"]
+        lines += ["        servers:", "          - url: " + q(url), "        passHostHeader: true", ""]
     lines += ["  serversTransports:", "    fnos-skip-tls:", "      insecureSkipVerify: true",
               "      minVersion: " + s["tls_min_version"], "      curvePreferences:"]
     lines += ["        - " + c for c in s["tls_curves"]]
@@ -550,8 +577,10 @@ def gen_middlewares(s):
             "        accessControlExposeHeaders:", '          - "*"',
             "        accessControlMaxAge: 100", "        addVaryHeader: true",
         ]
-    lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
-    lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
+    if as_bool(s.get("xff_fix_enabled")):
+        lines += ["    xff2realip:", "      plugin:", "        xff-fix: {}"]
+    if as_bool(s.get("waf_enabled")):
+        lines += ["    my-waf:", "      plugin:", "        coraza-http-wasm-traefik:",
                   "          directives:", "            - SecRuleEngine On", "            - SecDebugLog /dev/stdout"]
     if as_bool(s.get("strip_xff_enabled")) or any("strip-xff" in str(m) for r in s["routes"] for m in (r.get("middlewares") or [])):
         lines += ["    strip-xff:", "      headers:", "        customRequestHeaders:", '          X-Forwarded-For: ""']
