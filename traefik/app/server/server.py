@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Traefik fnOS 统一网关控制服务 v2.1（Python 3 标准库）。
 
-监听 TRIM_APPDEST/app.sock，由 fnOS 统一网关代理 /app/traefik。
+监听 TRIM_APPDEST/app.sock，由 fnOS 统一网关代理 /app/narratorz-traefik。
 网关已完成登录校验；要求 X-Trim-Userid，写接口要求 X-Trim-Isadmin=true。
 """
 import json
@@ -24,7 +24,7 @@ HERE = Path(__file__).resolve().parent
 UI_DIR = Path("/app/ui") if Path("/app/ui").is_dir() else HERE.parent / "ui"
 CMD_DIR = Path("/app/cmd") if (Path("/app/cmd") / "generate_config.py").is_file() else HERE
 SOCKET_PATH = APPDEST / "app.sock"
-PREFIX = "/app/traefik"
+PREFIX = "/app/narratorz-traefik-application"
 DOCKER_SOCK = "/var/run/docker.sock"
 APP_CENTER_ROOT = Path("/host/appcenter")
 HOST_APPS = Path("/host/apps")
@@ -397,7 +397,7 @@ def installed_apps(state):
         return {"ok": False, "error": "未挂载 @appcenter", "apps": []}
     for root in roots:
       for d in sorted(root.iterdir()):
-        if not d.is_dir() or d.name == "traefik":
+        if not d.is_dir() or d.name == "narratorz-traefik":
             continue
         cfg = load_json(d / "ui" / "config", {}) or {}
         entries = cfg.get(".url") or {}
@@ -902,7 +902,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, regenerate(state))
             if rest == "/api/restart":
                 res = regenerate(state)
-                status, resp = unix_post(DOCKER_SOCK, "/containers/traefik/restart")
+                status, resp = unix_post(DOCKER_SOCK, "/containers/narratorz-traefik/restart")
                 if status >= 400:
                     raise ValueError("重启 Traefik 容器失败: HTTP %s" % status)
                 return self._send(200, dict(res, restarted=True))

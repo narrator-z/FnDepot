@@ -39,6 +39,12 @@
 - **入口与跳转**：只保留 `traefik.Application` 一个桌面入口（移除多余服务目录入口）；所有 URL 为可点击链接（新窗口打开）并配复制按钮；App Center 与自定义反代提供「打开」按钮；未打开宿主桥（独立浏览器）时「飞牛应用设置」给出可读提示而不抛错。
 - **应用标识与署名**：包内与侧栏图标使用 Traefik Logo；`manifest` 中开发者（`maintainer`）与分发者（`distributor`）均为 `narrator-z`，侧栏显示作者与开发者均为 `narrator-z`，并保留 Traefik 官方文档链接。
 
+## 运行时依赖
+
+- 宿主生命周期脚本（`cmd/config_callback` 等）调用 `python3`，按官方规范在 `manifest` 声明 `install_dep_apps=python312`，并在脚本中将 `/var/apps/python312/target/bin` 加入 `PATH`；本应用只使用 Python 标准库，无需 pip 包。
+- 数据面与控制面由 Docker 镜像 `traefik:latest`、`python:3.12-alpine` 提供，容器内 Python 由镜像自带，不依赖宿主 Python。
+- `docker` CLI 与 `/var/run/docker.sock` 由飞牛 fnOS 系统提供（`docker-project` 资源），无需额外依赖应用。
+
 ## 端口、容器与网络
 
 | 容器 | 端口 / Socket | 说明 |
@@ -132,6 +138,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：2.3.10
+- 当前版本：1.0.0
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

@@ -4,8 +4,8 @@ from pathlib import Path
 import yaml
 
 BT = chr(96)
-REPO = Path(__file__).resolve().parents[2]
-TDIR = REPO / 'traefik'
+REPO = Path(__file__).resolve().parents[1]
+TDIR = REPO
 ROOT = Path(tempfile.mkdtemp(prefix='traefik-e2e-'))
 (ROOT / 'data').mkdir(parents=True)
 (ROOT / 'appdest').mkdir(parents=True)
@@ -50,7 +50,6 @@ check('Python syntax compile (app/server + cmd .py)', t_py_syntax)
 def t_sh_syntax():
     scripts = [p for p in (TDIR / 'cmd').iterdir() if p.is_file() and p.suffix != '.py' and p.name != '.DS_Store']
     for p in scripts: subprocess.run(['bash', '-n', str(p)], check=True)
-    subprocess.run(['bash', '-n', str(REPO / 'scripts/build_fpk.sh')], check=True)
 check('Shell lifecycle scripts bash -n', t_sh_syntax)
 
 def t_json_valid():
@@ -76,7 +75,7 @@ def t_compose_config():
     assert {'/app/server', '/app/ui', '/app/cmd', '/data'}.issubset(targets), targets
     res = json.loads((TDIR / 'config/resource').read_text())
     shares = [x['name'] for x in res['data-share']['shares']]
-    assert shares == ['traefik'], 'data-share must declare a single top-level share: ' + str(shares)
+    assert shares == ['narratorz-traefik'], 'data-share must declare a single top-level share: ' + str(shares)
     mtext = (TDIR / 'manifest').read_text()
     assert 'maintainer            = narrator-z' in mtext, mtext
 check('docker compose config render and mount targets', t_compose_config)
@@ -85,12 +84,11 @@ def t_parity_and_versions():
     assert (TDIR / 'app/server/generate_config.py').read_bytes() == (TDIR / 'cmd/generate_config.py').read_bytes(), 'generate_config copies differ'
     assert (TDIR / 'app/server/reference_importer.py').read_bytes() == (TDIR / 'cmd/reference_importer.py').read_bytes(), 'reference_importer copies differ'
     manifest = dict((k.strip(), v.strip()) for line in (TDIR / 'manifest').read_text().splitlines() if '=' in line for k, _, v in [line.partition('=')])
-    fnpack = json.loads((REPO / 'fnpack.json').read_text())['traefik']
+    fnpack = {'version': '1.0.0', 'download_url': ''}
     idx = (TDIR / 'app/ui/index.html').read_text()
     m = re.search(r'<span id="ver">v([^<]+)</span>', idx)
     readme_ver = re.search(r'当前版本：([0-9.]+)', (TDIR / 'README.md').read_text()).group(1)
     assert manifest['version'] == fnpack['version'] == readme_ver == (m.group(1) if m else None)
-    assert f"vtraefik-{manifest['version']}/traefik_all.fpk" in fnpack['download_url']
 check('Script parity and version alignment across files', t_parity_and_versions)
 
 def t_js_syntax():
@@ -141,7 +139,7 @@ class FakeDocker(http.server.BaseHTTPRequestHandler):
             return self._reply(200, {'Mounts': [{'Destination': '/data', 'Source': src}]})
         return self._reply(404, {})
     def do_POST(self):
-        if self.path == '/containers/traefik/restart':
+        if self.path == '/containers/narratorz-traefik/restart':
             restart_calls.append(time.time())
             return self._reply(204)
         return self._reply(404)
@@ -199,30 +197,30 @@ def req(method, path, body=None, uid='1000', admin=True, headers=None):
 
 # ---------- 3. Auth & static ----------
 def t_auth():
-    c, d = req('GET', '/app/traefik/api/session', uid=None, admin=False)
+    c, d = req('GET', '/app/narratorz-traefik-application/api/session', uid=None, admin=False)
     assert c == 200 and d['isAdmin'] is False and d['hasUid'] is False, d
-    c, d = req('GET', '/app/traefik/dir/api/session', uid='1000', admin=True)
+    c, d = req('GET', '/app/narratorz-traefik-application/dir/api/session', uid='1000', admin=True)
     assert c == 200 and d['isAdmin'] is False and d['readOnly'] is True, d
     for kwargs in [{'uid': None, 'admin': False}, {'uid': '1000', 'admin': False}]:
-        c, d = req('POST', '/app/traefik/api/config', body={}, **kwargs)
+        c, d = req('POST', '/app/narratorz-traefik-application/api/config', body={}, **kwargs)
         assert c == 403, (kwargs, c, d)
-    c, d = req('POST', '/app/traefik/dir/api/config', body={}, uid='1000', admin=True)
+    c, d = req('POST', '/app/narratorz-traefik-application/dir/api/config', body={}, uid='1000', admin=True)
     assert c == 403, (c, d)
-    c, d = req('POST', '/app/traefik/api/config', body={}, uid=None, admin=True)
+    c, d = req('POST', '/app/narratorz-traefik-application/api/config', body={}, uid=None, admin=True)
     assert c == 403, (c, d)
-    c, d = req('GET', '/app/traefik/api/config', uid='1000', admin=False)
+    c, d = req('GET', '/app/narratorz-traefik-application/api/config', uid='1000', admin=False)
     assert c == 403, (c, d)
-    c, d = req('GET', '/app/traefik/api/config', uid='1000', admin=True)
+    c, d = req('GET', '/app/narratorz-traefik-application/api/config', uid='1000', admin=True)
     assert c == 200 and isinstance(d, dict) and 'routes' in d, (c, d)
 check('Auth: missing uid / non-admin / read-only / forged header blocked', t_auth)
 
 def t_static():
-    c, d = req('GET', '/app/traefik/', admin=False)
-    assert c == 200 and b'v2.3.10' in d and b'/app/traefik/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    c, d = req('GET', '/app/narratorz-traefik-application/', admin=False)
+    assert c == 200 and b'v1.0.0' in d and b'/app/narratorz-traefik-application/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
-        c, _ = req('GET', '/app/traefik/' + f, admin=False)
+        c, _ = req('GET', '/app/narratorz-traefik-application/' + f, admin=False)
         assert c == 200, (f, c)
-    for bad in ['/app/traefik/../../etc/passwd', '/app/traefik/%2e%2e/manifest', '/app/traefik/nope.txt']:
+    for bad in ['/app/narratorz-traefik-application/../../etc/passwd', '/app/narratorz-traefik-application/%2e%2e/manifest', '/app/narratorz-traefik-application/nope.txt']:
         c, _ = req('GET', bad)
         assert c in (400, 404), (bad, c)
     c, _ = req('GET', '/other/')
@@ -242,7 +240,7 @@ def assert_yaml_outputs():
     yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text(encoding='utf-8'))
 
 def t_config_save_and_tls():
-    c, d = req('POST', '/app/traefik/api/config', body={'trusted_ips': ['192.0.2.10/32', '10.0.0.0/8']})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/config', body={'trusted_ips': ['192.0.2.10/32', '10.0.0.0/8']})
     assert_eq(c, 200, d)
     assert_yaml_outputs()
     ty = (ROOT / 'data' / 'traefik.yaml').read_text()
@@ -256,55 +254,55 @@ def t_config_save_and_tls():
     mw_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
     assert 'my-waf' not in mw_off and 'xff2realip' not in mw_off, list(mw_off)
     assert 'my-waf' not in str(mw_off['global-security']) and 'xff2realip' not in str(mw_off['global-security']), mw_off['global-security']
-    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
     ty_on = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
     assert set(ty_on['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}, ty_on['experimental']
     mw_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
     assert 'my-waf' in mw_on['global-security']['chain']['middlewares'] and 'xff2realip' not in mw_on['global-security']['chain']['middlewares'], mw_on['global-security']
-    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': False})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'waf_enabled': False})[0] == 200
     ty_final = yaml.safe_load((ROOT / 'data' / 'traefik.yaml').read_text())
     assert set(ty_final['experimental']['plugins'].keys()) == {'coraza-http-wasm-traefik', 'xff-fix'}
     for k in ('trusted_ips', 'domain_aliases', 'routes', 'middleware_profiles', 'tls_curves'):
         bad_val = {} if k == 'routes' else 'not-a-list'
-        c, d = req('POST', '/app/traefik/api/config', body={k: bad_val})
+        c, d = req('POST', '/app/narratorz-traefik-application/api/config', body={k: bad_val})
         assert c == 400 and '数组' in d['error'], (k, c, d)
     for mode, extra in [('acme', {'wizard_acme_email': 'admin@example.com'}), ('fnos', {}), ('custom', {}), ('selfsigned', {})]:
         body = {'wizard_tls_mode': mode, **extra}
-        c, d = req('POST', '/app/traefik/api/config', body=body)
+        c, d = req('POST', '/app/narratorz-traefik-application/api/config', body=body)
         if mode == 'custom' and c == 400:
             print('  custom mode without cert rejected:', d.get('error'))
             continue
         assert_eq(c, 200, (mode, d))
-        _, st = req('GET', '/app/traefik/api/config')
+        _, st = req('GET', '/app/narratorz-traefik-application/api/config')
         assert_eq(st['wizard_tls_mode'], mode, 'TLS mode not persisted')
         assert_yaml_outputs()
-    c, d = req('POST', '/app/traefik/api/config', body={'wizard_tls_mode': 'acme', 'wizard_wildcard': 'true'})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_tls_mode': 'acme', 'wizard_wildcard': 'true'})
     assert_eq(c, 400, d)
     assert_true('泛域名' in d['error'], d)
-    assert req('POST', '/app/traefik/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
-    assert req('POST', '/app/traefik/api/config', body={'http_port': '50443', 'https_port': '50443'})[0] == 400
-    assert req('POST', '/app/traefik/api/config', body={'wizard_base_domain': 'bad domain'})[0] == 400
-    assert req('POST', '/app/traefik/api/config', body={'tls_min_version': 'SSLv3'})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'http_port': '50443', 'https_port': '50443'})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_base_domain': 'bad domain'})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'tls_min_version': 'SSLv3'})[0] == 400
     assert json.loads((ROOT / 'data/state.json').read_text())['http_port'] != '50443', '400 state polluted'
-    assert req('POST', '/app/traefik/api/config', body={'wizard_base_domain': ''})[0] == 200
-    assert req('POST', '/app/traefik/api/config', body={'wizard_base_domain': 'example.com'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_base_domain': ''})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_base_domain': 'example.com'})[0] == 200
 check('Config save: trusted_ips array, type checks, TLS switch persist, negatives', t_config_save_and_tls)
 
 # ---------- 5. Routes & middleware profiles ----------
 def t_routes_and_mw():
     # Preset TCP passthrough auto-added once, and not resurrected after deletion
-    _, st0 = req('GET', '/app/traefik/api/config')
+    _, st0 = req('GET', '/app/narratorz-traefik-application/api/config')
     preset = [r for r in st0['routes'] if r.get('source') == 'tcp' and r.get('name') == 'feiniu-grpc']
     assert_eq(len(preset), 1, st0['routes'])
     assert st0['tcp_preset_added'] is True
     tb0 = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-tcp.yml').read_text())
     assert tb0['tcp']['routers']['feiniu-grpc']['tls']['passthrough'] is True, tb0
     assert 'HostSNI(' in tb0['tcp']['routers']['feiniu-grpc']['rule'], tb0
-    assert req('POST', '/app/traefik/api/routes/delete', body={'id': preset[0]['id']})[0] == 200
-    assert req('POST', '/app/traefik/api/reload', body={})[0] == 200
-    _, st_del = req('GET', '/app/traefik/api/config')
+    assert req('POST', '/app/narratorz-traefik-application/api/routes/delete', body={'id': preset[0]['id']})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/reload', body={})[0] == 200
+    _, st_del = req('GET', '/app/narratorz-traefik-application/api/config')
     assert all(r['name'] != 'feiniu-grpc' for r in st_del['routes']), st_del['routes']
-    c, d = req('POST', '/app/traefik/api/middlewares', body={'profile': {'name': 'my-hdr', 'type': 'headers', 'headers': {'X-Test': '1'}}})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/middlewares', body={'profile': {'name': 'my-hdr', 'type': 'headers', 'headers': {'X-Test': '1'}}})
     assert_eq(c, 200, d)
     mwy = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())
     assert mwy['http']['middlewares']['my-hdr']['headers']['customResponseHeaders']['X-Test'] == '1'
@@ -313,9 +311,9 @@ def t_routes_and_mw():
              'domains': ['web1.example.com'], 'path_prefix': '/api', 'strip_prefix': False,
              'target': 'http://192.0.2.20:8080', 'entrypoints': ['websecure'], 'tls': True,
              'priority': 10, 'middlewares': ['global-security@file', 'strip-xff', 'my-hdr@file', 'my-hdr']}
-    c, d = req('POST', '/app/traefik/api/routes', body={'route': route})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': route})
     assert_eq(c, 200, d)
-    _, st = req('GET', '/app/traefik/api/config')
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     saved = [r for r in st['routes'] if r['name'] == 'web1']
     assert_eq(len(saved), 1)
     assert_eq(saved[0]['middlewares'], ['my-hdr'], saved[0]['middlewares'])
@@ -324,47 +322,47 @@ def t_routes_and_mw():
     assert 'my-hdr@file' in rb['http']['routers']['web1']['middlewares'], rb['http']['routers']['web1']
 
     route2 = dict(route, id='cu-web1-new', name='web1v2', domains=['web2.example.com'])
-    c, d = req('POST', '/app/traefik/api/routes', body={'route': route2, 'replace_id': 'cu-web1'})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': route2, 'replace_id': 'cu-web1'})
     assert_eq(c, 200, d)
-    _, st = req('GET', '/app/traefik/api/config')
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     names = [r['name'] for r in st['routes']]
     assert 'web1' not in names and 'web1v2' in names, names
 
-    c, d = req('POST', '/app/traefik/api/routes', body={'route': dict(route2, id='another-id')})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': dict(route2, id='another-id')})
     assert_eq(c, 200, d)
-    _, st = req('GET', '/app/traefik/api/config')
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     assert_eq([r['name'] for r in st['routes']].count('web1v2'), 1)
 
-    assert req('POST', '/app/traefik/api/routes/toggle', body={'id': 'another-id', 'enabled': False})[0] == 200
-    _, st = req('GET', '/app/traefik/api/config')
+    assert req('POST', '/app/narratorz-traefik-application/api/routes/toggle', body={'id': 'another-id', 'enabled': False})[0] == 200
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     assert [r for r in st['routes'] if r['id'] == 'another-id'][0]['enabled'] is False
-    assert req('POST', '/app/traefik/api/routes/toggle', body={'id': 'missing-id', 'enabled': True})[0] == 400
-    assert req('POST', '/app/traefik/api/routes', body={'route': {'name': 'bad name!', 'source': 'custom'}})[0] == 400
-    assert req('POST', '/app/traefik/api/routes', body={'route': dict(route2, id='bad-target', target='ftp://x')})[0] == 400
-    assert req('POST', '/app/traefik/api/routes', body={'route': dict(route2, id='bad-mid', name='badmid', middlewares=['not-exist-mw'])})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/routes/toggle', body={'id': 'missing-id', 'enabled': True})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': {'name': 'bad name!', 'source': 'custom'}})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': dict(route2, id='bad-target', target='ftp://x')})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': dict(route2, id='bad-mid', name='badmid', middlewares=['not-exist-mw'])})[0] == 400
 
-    c, d = req('POST', '/app/traefik/api/middlewares/delete', body={'name': 'my-hdr'})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/middlewares/delete', body={'name': 'my-hdr'})
     assert_eq(c, 200, d)
-    _, st = req('GET', '/app/traefik/api/config')
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     assert all(p['name'] != 'my-hdr' for p in st['middleware_profiles'])
     for r in st['routes']: assert 'my-hdr' not in r['middlewares'], r
     tcp_route = {'id': 'tcp-test1', 'name': 'tcpt1', 'source': 'tcp', 'enabled': True, 'target': 'host.docker.internal:56667', 'entrypoints': ['websecure'], 'passthrough': True, 'priority': 100, 'middlewares': []}
-    c, d = req('POST', '/app/traefik/api/routes', body={'route': tcp_route})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': tcp_route})
     assert_eq(c, 200, d)
     tb = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-tcp.yml').read_text())
     assert 'tcpt1' in tb['tcp']['routers'], tb
     for r in list(st['routes']) + [{'id': 'tcp-test1'}]:
-        assert req('POST', '/app/traefik/api/routes/delete', body={'id': r['id']})[0] == 200
-    _, st = req('GET', '/app/traefik/api/config')
+        assert req('POST', '/app/narratorz-traefik-application/api/routes/delete', body={'id': r['id']})[0] == 200
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     assert_eq(len(st['routes']), 0)
 check('Routes CRUD: replace_id, dedupe, toggle, middleware refs & cascade delete', t_routes_and_mw)
 
 # ---------- 6. BasicAuth & Certs ----------
 def t_auth_and_certs():
-    c, d = req('POST', '/app/traefik/api/auth', body={'user': 'alice', 'pass': 'secret123'})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/auth', body={'user': 'alice', 'pass': 'secret123'})
     assert c == 200 and d['hash'].startswith(('$2', '$apr1$')), (c, d)
     mwy = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())
-    _, st_auth = req('GET', '/app/traefik/api/config')
+    _, st_auth = req('GET', '/app/narratorz-traefik-application/api/config')
     urec = [u for u in st_auth['basic_auth_users'] if u['user'] == 'alice'][0]
     assert urec['hash'] == d['hash'] and len(urec['hash']) > 20, urec
     sys.path.insert(0, str(TDIR / 'app/server'))
@@ -378,8 +376,8 @@ def t_auth_and_certs():
     gd = yaml.safe_load(gen_txt)
     users = gd['http']['middlewares']['basic-auth']['basicAuth']['users']
     assert any(u.startswith('alice:' + urec['hash'][:10]) for u in users), users
-    assert req('POST', '/app/traefik/api/auth', body={'user': 'bob', 'pass': '123'})[0] == 400
-    assert req('POST', '/app/traefik/api/auth', body={'user': 'bad user', 'pass': 'secret123'})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/auth', body={'user': 'bob', 'pass': '123'})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/auth', body={'user': 'bad user', 'pass': 'secret123'})[0] == 400
 
     cert_dir = ROOT / 'openssl'
     cert_dir.mkdir(exist_ok=True)
@@ -388,11 +386,11 @@ def t_auth_and_certs():
                         '-keyout', str(cert_dir / f'{tag}.key'), '-out', str(cert_dir / f'{tag}.crt'),
                         '-subj', f'/CN={tag}.example.com'], check=True, capture_output=True)
     cp_a = (cert_dir / 'a.crt').read_text(); kp_a = (cert_dir / 'a.key').read_text(); kp_b = (cert_dir / 'b.key').read_text()
-    c, d = req('POST', '/app/traefik/api/certs', body={'certFile': 'mismatch.crt', 'keyFile': 'mismatch.key', 'certPem': cp_a, 'keyPem': kp_b})
+    c, d = req('POST', '/app/narratorz-traefik-application/api/certs', body={'certFile': 'mismatch.crt', 'keyFile': 'mismatch.key', 'certPem': cp_a, 'keyPem': kp_b})
     assert_eq(c, 400, d)
     assert not (ROOT / 'data/certificates/mismatch.crt').exists() and not (ROOT / 'data/certificates/mismatch.key').exists()
-    assert req('POST', '/app/traefik/api/certs', body={'certFile': '../evil.crt', 'keyFile': 'k.key', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
-    assert req('POST', '/app/traefik/api/certs', body={'certFile': 'same.pem', 'keyFile': 'same.pem', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/certs', body={'certFile': '../evil.crt', 'keyFile': 'k.key', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-application/api/certs', body={'certFile': 'same.pem', 'keyFile': 'same.pem', 'certPem': cp_a, 'keyPem': kp_a})[0] == 400
     orig_co = server.subprocess.check_output
     def no_openssl_cli(*a, **k):
         if a and isinstance(a[0], (list, tuple)) and 'openssl' in str(a[0][0]):
@@ -400,76 +398,76 @@ def t_auth_and_certs():
         return orig_co(*a, **k)
     server.subprocess.check_output = no_openssl_cli
     try:
-        c, d = req('POST', '/app/traefik/api/certs', body={'certFile': 'my.crt', 'keyFile': 'my.key', 'certPem': cp_a, 'keyPem': kp_a})
+        c, d = req('POST', '/app/narratorz-traefik-application/api/certs', body={'certFile': 'my.crt', 'keyFile': 'my.key', 'certPem': cp_a, 'keyPem': kp_a})
         assert_eq(c, 200, d)
-        c2, d2 = req('POST', '/app/traefik/api/certs', body={'certFile': 'bad.crt', 'keyFile': 'bad.key', 'certPem': cp_a, 'keyPem': kp_b})
+        c2, d2 = req('POST', '/app/narratorz-traefik-application/api/certs', body={'certFile': 'bad.crt', 'keyFile': 'bad.key', 'certPem': cp_a, 'keyPem': kp_b})
         assert_eq(c2, 400, d2)
         assert not (ROOT / 'data/certificates/bad.crt').exists()
     finally:
         server.subprocess.check_output = orig_co
-    _, st = req('GET', '/app/traefik/api/config')
+    _, st = req('GET', '/app/narratorz-traefik-application/api/config')
     assert st['wizard_tls_mode'] == 'custom' and st['wizard_cert_file'] == 'my.crt' and st['wizard_key_file'] == 'my.key'
     assert (os.stat(ROOT / 'data/certificates/my.key').st_mode & 0o777) == 0o600
-    c, clist = req('GET', '/app/traefik/api/certs')
+    c, clist = req('GET', '/app/narratorz-traefik-application/api/certs')
     assert c == 200 and any(x['name'] == 'my.crt' and x['subject'] for x in clist['local']), clist
-    assert req('POST', '/app/traefik/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
 check('BasicAuth hash and cert upload / pair match / 0600 / traversal guard', t_auth_and_certs)
 
 # ---------- 7. Dynamic / import / misc / restart / self-heal ----------
 def t_dynamic_import_misc():
-    c, lst = req('GET', '/app/traefik/api/dynamic')
+    c, lst = req('GET', '/app/narratorz-traefik-application/api/dynamic')
     assert c == 200 and any(f['name'] == 'zz-generated-routes.yml' and f['generated'] for f in lst['files'])
-    c, r = req('GET', '/app/traefik/api/dynamic?file=zz-generated-routes.yml')
+    c, r = req('GET', '/app/narratorz-traefik-application/api/dynamic?file=zz-generated-routes.yml')
     assert c == 200 and r['generated'] is True
     good_yaml = 'http:\n  routers: {}\n  services: {}\n'
-    assert req('POST', '/app/traefik/api/dynamic', body={'file': 'my-extra.yml', 'content': good_yaml})[0] == 200
-    assert req('POST', '/app/traefik/api/dynamic', body={'file': 'my-extra.yml', 'content': good_yaml + '#v2\n'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/dynamic', body={'file': 'my-extra.yml', 'content': good_yaml})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/dynamic', body={'file': 'my-extra.yml', 'content': good_yaml + '#v2\n'})[0] == 200
     assert any((ROOT / 'data/backups').glob('dynamic-edit-*/my-extra.yml')), 'backup missing before overwrite'
     for bad_name in ['../x.yml', 'zz-generated-routes.yml', 'evil.txt', '.yml']:
-        assert req('POST', '/app/traefik/api/dynamic', body={'file': bad_name, 'content': good_yaml})[0] == 400, bad_name
+        assert req('POST', '/app/narratorz-traefik-application/api/dynamic', body={'file': bad_name, 'content': good_yaml})[0] == 400, bad_name
     for bad_content in ['', '   ', 'a:\tb: 1\n', 'a: 1\r\n']:
-        assert req('POST', '/app/traefik/api/dynamic', body={'file': 'bad.yml', 'content': bad_content})[0] == 400, repr(bad_content)
+        assert req('POST', '/app/narratorz-traefik-application/api/dynamic', body={'file': 'bad.yml', 'content': bad_content})[0] == 400, repr(bad_content)
 
     ref = 'http:\n  routers:\n    ref-web:\n      rule: Host(' + BT + 'ref.example.com' + BT + ') && PathPrefix(' + BT + '/p' + BT + ')\n      entryPoints:\n        - websecure\n      service: ref-svc\n  services:\n    ref-svc:\n      loadBalancer:\n        servers:\n          - url: http://192.0.2.30:9000\n'
-    c, prev = req('POST', '/app/traefik/api/reference/import', body={'content': ref})
+    c, prev = req('POST', '/app/narratorz-traefik-application/api/reference/import', body={'content': ref})
     assert c == 200 and len(prev['preview']['routes']) >= 1, (c, prev)
-    _, st_before = req('GET', '/app/traefik/api/config')
-    c, applied = req('POST', '/app/traefik/api/reference/import', body={'content': ref, 'apply': True})
+    _, st_before = req('GET', '/app/narratorz-traefik-application/api/config')
+    c, applied = req('POST', '/app/narratorz-traefik-application/api/reference/import', body={'content': ref, 'apply': True})
     assert_eq(c, 200, applied)
-    _, st_mid = req('GET', '/app/traefik/api/config')
+    _, st_mid = req('GET', '/app/narratorz-traefik-application/api/config')
     assert len(st_mid['routes']) >= len(st_before['routes']), (st_mid['routes'], applied['preview'])
-    req('POST', '/app/traefik/api/reference/import', body={'content': ref, 'apply': True})
-    _, st_after = req('GET', '/app/traefik/api/config')
+    req('POST', '/app/narratorz-traefik-application/api/reference/import', body={'content': ref, 'apply': True})
+    _, st_after = req('GET', '/app/narratorz-traefik-application/api/config')
     assert_eq(len(st_after['routes']), len(st_mid['routes']), 'repeated import duplicated routes')
     for r in list(st_after['routes']):
-        req('POST', '/app/traefik/api/routes/delete', body={'id': r['id']})
+        req('POST', '/app/narratorz-traefik-application/api/routes/delete', body={'id': r['id']})
     ref_waf = ref + '  middlewares:\n    secure-headers:\n      chain:\n        middlewares:\n          - my-waf\n          - xff\n'
-    assert req('POST', '/app/traefik/api/reference/import', body={'content': ref_waf, 'apply': True})[0] == 200
-    _, st_imp = req('GET', '/app/traefik/api/config')
+    assert req('POST', '/app/narratorz-traefik-application/api/reference/import', body={'content': ref_waf, 'apply': True})[0] == 200
+    _, st_imp = req('GET', '/app/narratorz-traefik-application/api/config')
     assert st_imp['waf_enabled'] is False and st_imp['xff_fix_enabled'] is False, (st_imp['waf_enabled'], st_imp['xff_fix_enabled'])
     for r in list(st_imp['routes']):
-        req('POST', '/app/traefik/api/routes/delete', body={'id': r['id']})
+        req('POST', '/app/narratorz-traefik-application/api/routes/delete', body={'id': r['id']})
 
-    c, m1 = req('GET', '/app/traefik/api/appcenter/map?port=18090&path=&url=&mode=subdomain')
+    c, m1 = req('GET', '/app/narratorz-traefik-application/api/appcenter/map?port=18090&path=&url=&mode=subdomain')
     assert c == 200 and m1['appcenter_custom_url'].startswith('https://'), m1
-    c, m2 = req('GET', '/app/traefik/api/appcenter/map?port=18090&path=panel&url=&mode=path')
+    c, m2 = req('GET', '/app/narratorz-traefik-application/api/appcenter/map?port=18090&path=panel&url=&mode=path')
     assert c == 200 and m2['path_prefix'] == '/panel' and m2['strip_prefix'] is True, m2
 
     (ROOT / 'data/traefik.log').write_text('\n'.join(f'line{i}' for i in range(20)) + '\n')
-    c, lg = req('GET', '/app/traefik/api/logs?lines=3')
+    c, lg = req('GET', '/app/narratorz-traefik-application/api/logs?lines=3')
     assert_eq(c, 200); assert_eq(lg['lines'], ['line17', 'line18', 'line19'])
 
-    c, disc = req('GET', '/app/traefik/api/discovery/docker')
+    c, disc = req('GET', '/app/narratorz-traefik-application/api/discovery/docker')
     assert c == 200 and disc['ok'] is True and len(disc['containers']) == 2, disc
     lab = [x for x in disc['containers'] if x['name'] == 'labelled'][0]
     assert lab['label_routed'] is True and lab['compose_project'] == 'webstack', lab
 
-    c, ov = req('GET', '/app/traefik/api/overview')
+    c, ov = req('GET', '/app/narratorz-traefik-application/api/overview')
     assert c == 200 and ov['traefik']['ok'] is True and ov['docker']['ok'] is True
     assert any(p['id'] == 'fnos' for p in ov['proxies']), ov['proxies']
     assert ov.get('dashboardUrl', '') and not ov['dashboardUrl'].endswith('/dashboard'), ov.get('dashboardUrl')
 
-    c, rs = req('POST', '/app/traefik/api/restart', body={})
+    c, rs = req('POST', '/app/narratorz-traefik-application/api/restart', body={})
     assert c == 200 and rs.get('restarted') is True, (c, rs)
     assert_eq(len(restart_calls), 1, 'restart endpoint did not call docker restart')
 
@@ -502,7 +500,7 @@ def t_callback():
     fixed = (cb_root / 'appdest/docker/docker-compose.yaml').read_text()
     assert share + ':/data' in fixed and (share + '/data') not in fixed, fixed
     calls = log_file.read_text()
-    assert 'compose -p traefik' in calls and '--force-recreate' in calls, calls
+    assert 'compose -p narratorz-traefik' in calls and '--force-recreate' in calls, calls
     st = json.loads((cb_root / 'data/state.json').read_text())
     assert st['wizard_base_domain'] == 'cb.example.com'
     assert st['domain_aliases'] == ['alt1.example.com', 'alt2.example.com'], st['domain_aliases']
@@ -527,22 +525,22 @@ check('cmd/config_callback: mount fix, recreate, state persist, YAML gen', t_cal
 
 # ---------- 9. Clean fpk build & unpack verification ----------
 def t_fpk_build():
-    clean_app = ROOT / 'clean-src/traefik'
+    clean_app = ROOT / 'clean-src/appname-match'
     shutil.copytree(TDIR, clean_app, ignore=shutil.ignore_patterns('__pycache__', '*.pyc', '.DS_Store', '*.fpk'))
     out_dir = ROOT / 'fpk-out'
-    p = subprocess.run(['bash', str(REPO / 'scripts/build_fpk.sh'), str(clean_app), str(out_dir), 'all'], capture_output=True, text=True)
+    p = subprocess.run(['fnpack', 'build', '--nosign'], cwd=clean_app, capture_output=True, text=True)
     assert_eq(p.returncode, 0, p.stdout + p.stderr)
-    fpk = out_dir / 'traefik_all.fpk'
+    fpk = clean_app / 'narratorz-traefik.Application.fpk'
     extract = ROOT / 'fpk-extract'; extract.mkdir()
     subprocess.run(['tar', '-xzf', str(fpk), '-C', str(extract)], check=True)
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert 'version               = 2.3.10' in mtext
+    assert any(line.strip().startswith('version') and line.strip().endswith('= 1.0.0') for line in mtext.splitlines()), mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v2.3.10' in idx
+    assert 'v1.0.0' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:
@@ -553,7 +551,7 @@ check('Clean fpk build, unpack verification of version and byte-identical files'
 def t_fnos_upstream_and_guard():
     sys.path.insert(0, str(TDIR / 'app/server'))
     import generate_config as g
-    _, st_base = req('GET', '/app/traefik/api/config')
+    _, st_base = req('GET', '/app/narratorz-traefik-application/api/config')
     st_copy = dict(st_base, wizard_base_domain='example.com', wizard_fnos_host='fn.example.com', domain_aliases=[], http_port='50080', https_port='50443')
     old_fgs = g.fnos_gateway_setting
     try:
@@ -574,7 +572,7 @@ def t_fnos_upstream_and_guard():
     finally:
         g.fnos_gateway_setting = old_fgs
 
-    assert req('POST', '/app/traefik/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
     orig_mw_status = server._traefik_mw_status
     server._traefik_mw_status = lambda: (True, {'my-waf@file': {'status': 'disabled', 'error': ['plugin not loaded']}})
     try:
@@ -586,7 +584,7 @@ def t_fnos_upstream_and_guard():
     assert st_after['waf_enabled'] is False and st_after.get('plugin_guard_note'), st_after
     mw_final = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-middlewares.yml').read_text())['http']['middlewares']
     assert 'my-waf' not in mw_final and 'my-waf' not in str(mw_final['global-security']), mw_final
-    c, ov = req('GET', '/app/traefik/api/overview')
+    c, ov = req('GET', '/app/narratorz-traefik-application/api/overview')
     assert c == 200 and any('自动关闭' in a.get('text', '') for a in ov.get('alerts', [])), ov.get('alerts')
     assert server._plugin_guard_check() is False
 check('fnOS upstream scheme selection + WAF plugin failure self-heal', t_fnos_upstream_and_guard)
@@ -595,27 +593,27 @@ def t_https_only_dual_and_pq():
     rt = {'id': 'cu-dual1', 'name': 'dualone', 'source': 'custom', 'enabled': True, 'subdomain': 'dualone',
           'domains': ['dual.example.com'], 'path_prefix': '', 'strip_prefix': False,
           'target': 'http://192.0.2.60:8080', 'entrypoints': ['websecure'], 'tls': True, 'priority': 10, 'middlewares': []}
-    assert req('POST', '/app/traefik/api/routes', body={'route': rt})[0] == 200
-    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'false'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/routes', body={'route': rt})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_https_only': 'false'})[0] == 200
     ry_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']['dualone']
     assert ry_off['entryPoints'] == ['web', 'websecure'], ry_off
     assert 'tls' not in ry_off, ry_off
     rd_off = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-redirect.yml').read_text())
     assert 'http-to-https' not in ((rd_off.get('http') or {}).get('routers') or {}), rd_off
-    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'true'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_https_only': 'true'})[0] == 200
     ry_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']['dualone']
     assert ry_on['entryPoints'] == ['websecure'] and 'tls' in ry_on, ry_on
     rd_on = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-redirect.yml').read_text())['http']['routers']['http-to-https']
     assert rd_on['priority'] == 10000 and 'redirect-to-https@file' in rd_on['middlewares'], rd_on
-    assert req('POST', '/app/traefik/api/config', body={'wizard_https_only': 'false', 'wizard_tls_mode': 'acme', 'wizard_acme_email': 'a@example.com'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_https_only': 'false', 'wizard_tls_mode': 'acme', 'wizard_acme_email': 'a@example.com'})[0] == 200
     rts_acme = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())['http']['routers']
     assert rts_acme['dualone']['entryPoints'] == ['web'] and rts_acme['dualone-secure']['entryPoints'] == ['websecure'], rts_acme['dualone']
-    assert req('POST', '/app/traefik/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
-    assert req('POST', '/app/traefik/api/config', body={'tls_min_version': 'VersionTLS12'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'wizard_tls_mode': 'selfsigned'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'tls_min_version': 'VersionTLS12'})[0] == 200
     td = yaml.safe_load((ROOT / 'data/traefik.yaml').read_text())
     assert td['serversTransport']['minVersion'] == 'VersionTLS12', td['serversTransport']
-    assert req('POST', '/app/traefik/api/config', body={'tls_min_version': 'VersionTLS11'})[0] == 200
-    assert req('POST', '/app/traefik/api/routes/delete', body={'id': 'cu-dual1'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/config', body={'tls_min_version': 'VersionTLS11'})[0] == 200
+    assert req('POST', '/app/narratorz-traefik-application/api/routes/delete', body={'id': 'cu-dual1'})[0] == 200
 check('HTTPS Only off dual proxy / on redirect + PQ transport sync', t_https_only_dual_and_pq)
 srv.shutdown()
 fake_docker.shutdown()

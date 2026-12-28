@@ -1,13 +1,13 @@
 {
     ".url": {
-        "traefik.Application": {
-            "title": "Traefik",
+        "narratorz-traefik.Application.m": {
+            "title": "Traefik 网关",
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "",
-            "gatewayPrefix": "/app/traefik",
+            "gatewayPrefix": "/app/narratorz-traefik-application",
             "gatewaySocket": "app.sock",
-            "url": "/app/traefik",
+            "url": "/app/narratorz-traefik-application",
             "allUsers": false,
             "control": {
                 "accessPerm": "readonly"

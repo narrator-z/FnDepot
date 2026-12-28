@@ -4,7 +4,7 @@
 services:
   traefik:
     image: traefik:latest
-    container_name: traefik
+    container_name: narratorz-traefik
     restart: unless-stopped
     command:
       - "--configFile=/data/traefik.yaml"
@@ -34,7 +34,7 @@ services:
 
   traefik-ui:
     image: python:3.12-alpine
-    container_name: traefik-ui
+    container_name: narratorz-traefik-ui
     restart: unless-stopped
     command: ["python3", "/app/server/server.py"]
     environment:
@@ -76,4 +76,4 @@ networks:
 
 volumes:
   traefik-plugins:
-    name: traefik-plugins
+    name: narratorz-traefik-plugins

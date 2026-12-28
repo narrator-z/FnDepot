@@ -1,4 +1,6 @@
 #!/bin/bash
+# 官方 Python 运行时依赖：install_dep_apps=python312
+export PATH=/var/apps/python312/target/bin:$PATH
 
 ### This script is called after the user installs the application.
 ### 安装后依据向导输入生成 Traefik 动态配置。

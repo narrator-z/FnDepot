@@ -8,21 +8,21 @@
     "docker-project": {
         "projects": [
             {
-                "name": "traefik",
+                "name": "narratorz-traefik",
                 "path": "docker"
             }
         ]
     },
     "data-share": {
         "shares": [
-           {
-               "name": "traefik",
-               "permission": {
-                   "rw": [
-                       "traefik"
-                   ]
-               }
-           }
-       ]
-   }
+            {
+                "name": "narratorz-traefik",
+                "permission": {
+                    "rw": [
+                        "traefik"
+                    ]
+                }
+            }
+        ]
+    }
 }
