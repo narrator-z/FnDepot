@@ -573,12 +573,21 @@ def t_fnos_upstream_and_guard():
         g.fnos_gateway_setting = old_fgs
 
     assert req('POST', '/app/narratorz-traefik-Application/api/config', body={'waf_enabled': True, 'xff_fix_enabled': False})[0] == 200
-    orig_mw_status = server._traefik_mw_status
-    server._traefik_mw_status = lambda: (True, {'my-waf@file': {'status': 'disabled', 'error': ['plugin not loaded']}})
+    orig_mw_status, orig_retries, orig_sleep = server._traefik_mw_status, server.PLUGIN_GUARD_RETRIES, server.time.sleep
+    # 宽限窗口内加载完成的插件不得被误关闭（模拟前 2 次未就绪、第 3 次就绪）
+    seq = [(True, {}), (True, {}), (True, {'my-waf@file': {'status': 'enabled'}})]
     try:
+        server.PLUGIN_GUARD_RETRIES = 5
+        server.time.sleep = lambda s: None
+        server._traefik_mw_status = lambda: seq.pop(0) if seq else (True, {'my-waf@file': {'status': 'enabled'}})
+        assert server._plugin_guard_check() is False, 'late-loading plugin must not be disabled by guard'
+        assert json.loads((ROOT / 'data/state.json').read_text())['waf_enabled'] is True
+
+        server.PLUGIN_GUARD_RETRIES = 2
+        server._traefik_mw_status = lambda: (True, {'my-waf@file': {'status': 'disabled', 'error': ['plugin not loaded']}})
         healed = server._plugin_guard_check()
     finally:
-        server._traefik_mw_status = orig_mw_status
+        server._traefik_mw_status, server.PLUGIN_GUARD_RETRIES, server.time.sleep = orig_mw_status, orig_retries, orig_sleep
     assert healed is True, 'plugin guard should have auto-disabled broken waf toggle'
     st_after = json.loads((ROOT / 'data/state.json').read_text())
     assert st_after['waf_enabled'] is False and st_after.get('plugin_guard_note'), st_after

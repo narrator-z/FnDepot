@@ -606,33 +606,43 @@ def _traefik_mw_status():
     return True, (data.get("middlewares") or {})
 
 
+PLUGIN_GUARD_RETRIES = 11
+PLUGIN_GUARD_INTERVAL = 3
+
+
 def _plugin_guard_check():
-    """插件下载失败导致插件中间件不可用时，自动关闭对应开关并重建配置，避免全局链拖垮所有路由。"""
-    state = gen.load_state(DATA)
-    need_waf = gen.as_bool(state.get("waf_enabled"), False)
-    need_xff = gen.as_bool(state.get("xff_fix_enabled"), False)
-    if not need_waf and not need_xff:
-        return False
-    ok, mws = _traefik_mw_status()
-    if not ok:
-        return False
+    """插件下载失败导致插件中间件不可用时，自动关闭对应开关并重建配置，避免全局链拖垮所有路由。
+    Traefik API 比插件初始化更早监听（实测插件加载完成约需 18s），宽限窗口内未出现中间件属正常现象，不可误判为下载失败。"""
+    for attempt in range(PLUGIN_GUARD_RETRIES):
+        state = gen.load_state(DATA)
+        need_waf = gen.as_bool(state.get("waf_enabled"), False)
+        need_xff = gen.as_bool(state.get("xff_fix_enabled"), False)
+        if not need_waf and not need_xff:
+            return False
+        ok, mws = _traefik_mw_status()
+        if not ok:
+            return False
 
-    def mw_ok(name):
-        item = mws.get(name)
-        return isinstance(item, dict) and item.get("status") == "enabled" and not item.get("error")
+        def mw_ok(name):
+            item = mws.get(name)
+            return isinstance(item, dict) and item.get("status") == "enabled" and not item.get("error")
 
-    bad = []
-    if need_waf and not mw_ok("my-waf@file"):
+        bad = []
+        if need_waf and not mw_ok("my-waf@file"):
+            bad.append("Coraza WAF")
+        if need_xff and not mw_ok("xff2realip@file"):
+            bad.append("xff-fix")
+        if not bad:
+            if state.get("plugin_guard_note"):
+                state.pop("plugin_guard_note", None)
+                gen.save_state(DATA, state)
+            return False
+        if attempt + 1 < PLUGIN_GUARD_RETRIES:
+            time.sleep(PLUGIN_GUARD_INTERVAL)
+    if need_waf:
         state["waf_enabled"] = False
-        bad.append("Coraza WAF")
-    if need_xff and not mw_ok("xff2realip@file"):
+    if need_xff:
         state["xff_fix_enabled"] = False
-        bad.append("xff-fix")
-    if not bad:
-        if state.get("plugin_guard_note"):
-            state.pop("plugin_guard_note", None)
-            gen.save_state(DATA, state)
-        return False
     state["plugin_guard_note"] = "、".join(bad) + " 插件下载失败（需访问 plugins.traefik.io），已自动关闭对应插件开关以恢复路由；如需启用请先确保插件源可达"
     try:
         regenerate(state)
