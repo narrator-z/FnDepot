@@ -138,6 +138,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：1.0.3
+- 当前版本：1.0.0
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

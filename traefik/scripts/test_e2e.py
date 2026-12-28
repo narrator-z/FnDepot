@@ -84,7 +84,7 @@ def t_parity_and_versions():
     assert (TDIR / 'app/server/generate_config.py').read_bytes() == (TDIR / 'cmd/generate_config.py').read_bytes(), 'generate_config copies differ'
     assert (TDIR / 'app/server/reference_importer.py').read_bytes() == (TDIR / 'cmd/reference_importer.py').read_bytes(), 'reference_importer copies differ'
     manifest = dict((k.strip(), v.strip()) for line in (TDIR / 'manifest').read_text().splitlines() if '=' in line for k, _, v in [line.partition('=')])
-    fnpack = {'version': '1.0.3', 'download_url': ''}
+    fnpack = {'version': '1.0.0', 'download_url': ''}
     idx = (TDIR / 'app/ui/index.html').read_text()
     m = re.search(r'<span id="ver">v([^<]+)</span>', idx)
     readme_ver = re.search(r'当前版本：([0-9.]+)', (TDIR / 'README.md').read_text()).group(1)
@@ -216,7 +216,7 @@ check('Auth: missing uid / non-admin / read-only / forged header blocked', t_aut
 
 def t_static():
     c, d = req('GET', '/app/narratorz-traefik-Application/', admin=False)
-    assert c == 200 and b'v1.0.3' in d and b'/app/narratorz-traefik-Application/app.js' in d and b'narrator-z' in d, (c, d[:100])
+    assert c == 200 and b'v1.0.0' in d and b'/app/narratorz-traefik-Application/app.js' in d and b'narrator-z' in d, (c, d[:100])
     for f in ['app.js', 'styles.css', 'i18n.js', 'logo.png', 'config', 'vendor/trim-web-app.bin']:
         c, _ = req('GET', '/app/narratorz-traefik-Application/' + f, admin=False)
         assert c == 200, (f, c)
@@ -536,11 +536,11 @@ def t_fpk_build():
     outer = subprocess.run(['tar', '-tzf', str(fpk)], capture_output=True, text=True).stdout.splitlines()
     assert not any('__pycache__' in x or '.DS_Store' in x for x in outer), outer
     mtext = (extract / 'manifest').read_text()
-    assert any(line.strip().startswith('version') and line.strip().endswith('= 1.0.3') for line in mtext.splitlines()), mtext
+    assert any(line.strip().startswith('version') and line.strip().endswith('= 1.0.0') for line in mtext.splitlines()), mtext
     app_dir = ROOT / 'fpk-app'; app_dir.mkdir()
     subprocess.run(['tar', '-xzf', str(extract / 'app.tgz'), '-C', str(app_dir)], check=True)
     idx = (app_dir / 'ui/index.html').read_text()
-    assert 'v1.0.3' in idx
+    assert 'v1.0.0' in idx
     js = (app_dir / 'ui/app.js').read_text()
     assert 'f.trusted_ips = splitLines(val("trusted_ips"))' in js and 'bindTlsChips' in js and 'grpToggle' in js
     for rel in ['server/server.py', 'server/generate_config.py', 'server/reference_importer.py', 'ui/app.js', 'ui/styles.css', 'ui/index.html', 'docker/docker-compose.yaml', 'docker/traefik.yaml']:

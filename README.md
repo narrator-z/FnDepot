@@ -24,7 +24,7 @@
 
 | 应用 | 目录 | 版本 | 说明 | 状态 |
 |------|------|------|------|------|
-| **Traefik 网关** | `traefik/` | 1.0.3 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
+| **Traefik 网关** | `traefik/` | 1.0.0 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
 
@@ -94,7 +94,7 @@ appcenter-cli manual-install enable
 
 ## 各应用安装要点
 
-### Traefik 网关（1.0.3 签名正式版）
+### Traefik 网关（1.0.0 签名正式版）
 
 | 项目 | 值 |
 |------|-----|
