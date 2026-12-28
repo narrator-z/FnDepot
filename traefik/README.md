@@ -73,6 +73,8 @@
 | `wizard_https_only` / `wizard_dashboard_enable` | true / false | HTTPS 强制跳转与远程 Dashboard（账号密码在「中间件」页底部设置，或向导内填写） |
 | 卸载 `wizard_data_action` | keep | keep 保留 `/vol*/@appshare/narratorz-traefik` 数据（重装可恢复）；delete 删除该共享目录数据 |
 
+> **DDNS 与泛域名证书建议用 Lucky**：本应用内置 ACME 走 HTTP-01、不支持直接签发泛域名证书，也不负责 DDNS 解析。推荐先用 [Lucky](https://github.com/gdy666/lucky) 完成 **DDNS 动态域名解析** 和 **泛域名证书（`*.基础域名`，DNS-01）申请与自动续期**，再将证书导入「飞牛证书中心」，在本应用选择 **飞牛证书中心直挂（`fnos`）**（或在「证书」页上传后选 **自有证书 `custom`**），配合泛域名兜底即可覆盖所有子域名路由。
+
 ## 配置生成与数据
 
 ```text

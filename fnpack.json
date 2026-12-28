@@ -5,6 +5,8 @@
     "version": "1.0.0",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
+    "maintainer": "narrator-z",
+    "maintainer_url": "https://github.com/narrator-z",
     "distributor": "narrator-z",
     "distributor_url": "https://github.com/narrator-z/FnDepot",
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
