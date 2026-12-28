@@ -71,7 +71,7 @@
 | `wizard_acme_email` / `wizard_acme_ca` | 空 / prod | ACME 邮箱与环境（`prod` / `staging`） |
 | `wizard_cert_host_dir` | `/usr/trim/var/trim_connect/ssls` | 飞牛证书目录，只读挂载到 `traefik` 容器 `/cert`；修改后需重启容器生效 |
 | `wizard_https_only` / `wizard_dashboard_enable` | true / false | HTTPS 强制跳转与远程 Dashboard（账号密码在「中间件」页底部设置，或向导内填写） |
-| 卸载 `wizard_data_action` | keep | keep 保留 `/vol*/@appshare/traefik` 数据（重装可恢复）；delete 删除该共享目录数据 |
+| 卸载 `wizard_data_action` | keep | keep 保留 `/vol*/@appshare/narratorz-traefik` 数据（重装可恢复）；delete 删除该共享目录数据 |
 
 ## 配置生成与数据
 
@@ -138,6 +138,6 @@ appcenter-cli start traefik
 
 ## 版本与反馈
 
-- 当前版本：1.0.0
+- 当前版本：1.0.3
 - 作者 / 开发者：narrator-z（https://github.com/narrator-z）
 - 问题反馈：https://github.com/narrator-z/FnDepot/issues

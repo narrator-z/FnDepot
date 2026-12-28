@@ -24,7 +24,7 @@
 
 | 应用 | 目录 | 版本 | 说明 | 状态 |
 |------|------|------|------|------|
-| **Traefik 网关** | `traefik/` | 1.0.0 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
+| **Traefik 网关** | `traefik/` | 1.0.3 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
 
@@ -94,15 +94,15 @@ appcenter-cli manual-install enable
 
 ## 各应用安装要点
 
-### Traefik 网关（1.0.0 签名正式版）
+### Traefik 网关（1.0.3 签名正式版）
 
 | 项目 | 值 |
 |------|-----|
 | 注册包名 | `narratorz-traefik.Application`（开发者中心签名包；入口 ID `narratorz-traefik.Application.m`） |
-| 管理入口 | 飞牛桌面「Traefik 网关」图标（统一网关 `/app/narratorz-traefik-application`）；原生 Dashboard 链接 `https://traefik.<基础域名>:<https_port>`（访问根地址自动跳转，需在「中间件」页开启） |
+| 管理入口 | 飞牛桌面「Traefik 网关」图标（统一网关 `/app/narratorz-traefik-Application`）；原生 Dashboard 链接 `https://traefik.<基础域名>:<https_port>`（访问根地址自动跳转，需在「中间件」页开启） |
 | 反代入口 | 默认 HTTP `80` / HTTPS `443`（可在安装向导或「运行设置」中修改，端口冲突会提示） |
 | TLS 模式 | 飞牛证书中心直挂（`fnos`）/ 自有证书（`custom`）/ Let's Encrypt ACME（`acme`）/ 自签（`selfsigned`） |
-| 数据持久化 | 共享目录 `/vol*/@appshare/traefik` 挂载到容器 `/data`（`state.json`、动态配置、证书与备份） |
+| 数据持久化 | 共享目录 `/vol*/@appshare/narratorz-traefik` 挂载到容器 `/data`（`state.json`、动态配置、证书与备份） |
 | 作者 / 开发者 | narrator-z |
 | 类型 | Docker（`isdocker = true`）；宿主生命周期依赖 `install_dep_apps=python312` |
 | 签名包 | `traefik/narratorz-traefik.Application.fpk`（RSA-SHA256，开发者证书 `dev_555cc9f242`） |

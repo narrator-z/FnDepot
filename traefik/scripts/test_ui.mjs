@@ -6,8 +6,8 @@ import { pathToFileURL } from "url";
 
 const uiDir = path.resolve(process.argv[2] || "app/ui");
 const indexHtml = fs.readFileSync(path.join(uiDir, "index.html"), "utf8");
-if (!indexHtml.includes('src="/app/narratorz-traefik-application/app.js"') || !indexHtml.includes('href="/app/narratorz-traefik-application/styles.css"') || !indexHtml.includes('src="/app/narratorz-traefik-application/logo.png"') || !indexHtml.includes('id="btnRestart"')) {
-  console.error("INDEX ASSET PATH FAIL: 必须使用绝对路径 /app/narratorz-traefik-application/（网关 URL 无尾斜杠）");
+if (!indexHtml.includes('src="/app/narratorz-traefik-Application/app.js"') || !indexHtml.includes('href="/app/narratorz-traefik-Application/styles.css"') || !indexHtml.includes('src="/app/narratorz-traefik-Application/logo.png"') || !indexHtml.includes('id="btnRestart"')) {
+  console.error("INDEX ASSET PATH FAIL: 必须使用绝对路径 /app/narratorz-traefik-Application/（网关 URL 无尾斜杠）");
   process.exit(1);
 }
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "traefik-ui-test-"));
@@ -100,7 +100,7 @@ const document={
   querySelector(sel){ return this.querySelectorAll(sel)[0]||null; }
 };
 globalThis.document=document;
-globalThis.location={pathname:"/app/narratorz-traefik-application"};
+globalThis.location={pathname:"/app/narratorz-traefik-Application"};
 globalThis.window={scrollTo(){}};
 globalThis.confirm=()=>true;
 const posts=[];
@@ -120,7 +120,7 @@ const data={
   "/api/traefik":{ok:true,routers:["fnos-system-https@file"]}
 };
 globalThis.fetch=async (u,opt)=>{
-  const p=u.replace("/app/narratorz-traefik-application","");
+  const p=u.replace("/app/narratorz-traefik-Application","");
   if(opt&&opt.method==="POST"){ posts.push({path:p,body:JSON.parse(opt.body)}); return {ok:true,status:200,json:async()=>({ok:true,saved:"external-service.yml",backup:"",traefik:{ok:true,routers:[]},lines:[]})}; }
   return {ok:true,status:200,json:async()=>data[p]||{ok:true}};
 };

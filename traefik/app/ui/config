@@ -5,9 +5,9 @@
             "icon": "images/icon_{0}.png",
             "type": "iframe",
             "protocol": "",
-            "gatewayPrefix": "/app/narratorz-traefik-application",
+            "gatewayPrefix": "/app/narratorz-traefik-Application",
             "gatewaySocket": "app.sock",
-            "url": "/app/narratorz-traefik-application",
+            "url": "/app/narratorz-traefik-Application",
             "allUsers": false,
             "control": {
                 "accessPerm": "readonly"

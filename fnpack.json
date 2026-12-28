@@ -2,7 +2,7 @@
   "traefik": {
     "display_name": "Traefik 网关",
     "platform": "all",
-    "version": "1.0.0",
+    "version": "1.0.3",
     "desc": "轻量级、高性能的开源反向代理和负载均衡器，带统一网关管理界面；自动读取飞牛主入口与证书中心，支持网关 SPA、Docker 服务发现、App Center 自定义 URL 映射、TCP 透传与 ACME。",
     "labels": "反向代理,负载均衡,网络工具",
     "distributor": "narrator-z",
@@ -10,9 +10,9 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "142.02KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vnarratorz-traefik.Application-1.0.0/narratorz-traefik.Application.fpk",
-    "changelog": "1.0.0 首个开发者证书签名正式版（包名 narratorz-traefik.Application）：统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 映射、TCP 透传与 ACME、HTTP/HTTPS 双协议反代与 HTTPS Only 开关；宿主 Python 依赖 python312"
+    "size": "171.14KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vnarratorz-traefik.Application-1.0.3/narratorz-traefik.Application.fpk",
+    "changelog": "1.0.3 修复安装后打开报 Not Found：原 gatewayPrefix /app/narratorz-traefik-application 不符合飞牛 gatewayPrefix 必须以 /app/{appname 中 . 替换为 -}（即 /app/narratorz-traefik-Application）开头的校验规则，导致 gatewayPrefix/gatewaySocket 未写入路由表。本版统一修正 ui/config、server.py、index.html、app.js；同时修正容器重建回调使用 compose 服务名（traefik/traefik-ui）并在包用户无 docker.sock 权限时跳过（由系统 docker-project 生命周期启动容器）。1.0.0 为首个开发者证书签名正式版（包名 narratorz-traefik.Application），提供统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 映射、TCP 透传与 ACME、HTTPS Only 开关。"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

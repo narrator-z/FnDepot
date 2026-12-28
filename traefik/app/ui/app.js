@@ -2,7 +2,7 @@ import { TrimApp } from "./vendor/trim-web-app.bin";
 import { t } from "./i18n.js";
 
 const sdk = new TrimApp();
-const BASE = location.pathname.indexOf("/app/narratorz-traefik-application/dir") === 0 ? "/app/narratorz-traefik-application/dir" : "/app/narratorz-traefik-application";
+const BASE = location.pathname.indexOf("/app/narratorz-traefik-Application/dir") === 0 ? "/app/narratorz-traefik-Application/dir" : "/app/narratorz-traefik-Application";
 const IS_DIR = BASE.endsWith("/dir");
 let lang = "zh-CN", theme = "light", session = {}, ov = {}, cfg = {}, apps = [], dock = [], dynFiles = [], dynName = "", dynContent = "";
 let tab = IS_DIR ? "directory" : "overview";
@@ -531,7 +531,7 @@ function pageLogs() {
     '<div class="card"><h2>日志（data/traefik.log）</h2><button id="btnLogs" class="ghost">' + esc(tr("refresh")) + '</button><pre id="logBox">加载中...</pre></div>';
 }
 function pageSettings() {
-  return '<div class="card"><h2>飞牛系统集成</h2><p class="sub">统一入口 <code>/app/narratorz-traefik-application</code>；已移除多余的「服务目录」入口。</p>' +
+  return '<div class="card"><h2>飞牛系统集成</h2><p class="sub">统一入口 <code>/app/narratorz-traefik-Application</code>；已移除多余的「服务目录」入口。</p>' +
     '<button id="btnOpenSettings" class="ghost" ' + (hasBridge() ? "" : "disabled") + '>' + esc(tr("fnosSettings")) + '</button>' +
     (!hasBridge() ? '<p class="sub">当前为独立浏览器环境，宿主桥不可用；请在飞牛桌面/App 内打开，或前往应用中心 → 应用设置。</p>' : "") + '</div>' +
     '<div class="card"><h2>数据与升级</h2><p class="sub">配置真相：数据目录 state.json；动态配置为 zz-generated-*.yml；升级保留 external-service.yml 与 certificates/。</p>' +

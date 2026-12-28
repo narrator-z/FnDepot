@@ -123,6 +123,10 @@ def _recreate_if_needed():
     docker = shutil.which("docker") or "/usr/bin/docker"
     if not os.path.exists(docker):
         return
+    # 包用户（非 root、非 docker 组）无法访问 docker.sock 时直接跳过：
+    # 安装/升级后 fnOS 的 docker-project 生命周期会以 root 按已修补的 compose 启动容器。
+    if not os.access("/var/run/docker.sock", os.W_OK):
+        return
     appdest_fixed = os.environ.get("TRIM_APPDEST") or str(compose.resolve().parent.parent)
 
     def wrong(service):
@@ -138,9 +142,10 @@ def _recreate_if_needed():
         lines = [x.strip() for x in p.stdout.splitlines() if x.strip()]
         return ("/data=" + share) not in lines
 
-    services = [s for s in ("narratorz-traefik", "narratorz-traefik-ui") if wrong(s)]
+    pairs = (("traefik", "narratorz-traefik"), ("traefik-ui", "narratorz-traefik-ui"))
+    services = [svc for svc, cont in pairs if wrong(cont)]
     if compose_changed:
-        services = ["narratorz-traefik", "narratorz-traefik-ui"]
+        services = ["traefik", "traefik-ui"]
     if not services:
         return
     env = dict(os.environ)
