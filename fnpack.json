@@ -12,9 +12,9 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "true",
-    "size": "171.54KB",
+    "size": "186.18KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vnarratorz-traefik.Application-1.0.0/narratorz-traefik.Application.fpk",
-    "changelog": "1.0.0 开发者证书签名正式版（包名 narratorz-traefik.Application）：统一网关管理界面（入口 /app/narratorz-traefik-Application）、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME、HTTP/HTTPS 双协议反代与 HTTPS Only 开关；宿主 Python 依赖 python312 另修复插件启动宽限判断，避免 Traefik 插件加载完成前误关 WAF/XFF；Docker 标签直接声明的路由现明确标注“由容器标签管理”，不再提供无效的启用/删除按钮，后端拒绝写入同名文件路由并明确提示修改容器标签；删除不存在的路由返回明确错误（路由不存在）而非假成功；修复管理界面未加载会话导致状态徽标始终显示只读的问题。"
+    "changelog": "1.0.0 开发者证书签名正式版（包名 narratorz-traefik.Application）：统一网关管理界面（入口 /app/narratorz-traefik-Application）、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME、HTTP/HTTPS 双协议反代与 HTTPS Only 开关；宿主 Python 依赖 python312 另修复插件启动宽限判断，避免 Traefik 插件加载完成前误关 WAF/XFF；Docker 标签直接声明的路由现明确标注“由容器标签管理”，不再提供无效的启用/删除按钮，后端拒绝写入同名文件路由并明确提示修改容器标签；删除不存在的路由返回明确错误（路由不存在）而非假成功；修复管理界面未加载会话导致状态徽标始终显示只读的问题；修复 App Center「主机访问端口」显示与最后保存值不一致、端口探测误读同名独立 docker compose 容器（现只认飞牛应用自身日志/向导及已保存端口），取消勾选代理并保存改为删除路由而非仅留「未加载」；安装向导泛域名/Dashboard 开关兼容布尔值并在 Dashboard 缺密码时给出明确提示。"
   },
   "moviepilot": {
     "display_name": "MoviePilot",

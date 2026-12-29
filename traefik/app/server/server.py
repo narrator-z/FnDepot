@@ -237,13 +237,13 @@ def docker_discovery(state):
 
 
 _LOG_PORT_RE = re.compile(
-    rb"(?:Rocket has launched from|listening on|Listening on|Uvicorn running on|Server listening on)"
-    rb"\s+https?://[^\s:]+:(\d{2,5})"
+    rb"(?:Rocket has launched from|listening on|Listening on|Uvicorn running on|Server listening on|Server is running at)"
+    rb"\s+(?:https?://)?[^\s:]+:(\d{2,5})"
 )
 
 
 def _wizard_port(app_dir):
-    """从 /host/apps/<app>/wizard/(upgrade|config|install) 的 port 字段取实际值（Gitea/Lucky 等）。"""
+    """从 /host/apps/<app>/wizard/(upgrade|config|install) 的端口字段取实际值（Gitea/Lucky/WeKnora 等）。"""
     for name in ("upgrade", "config", "install"):
         fp = HOST_APPS / app_dir / "wizard" / name
         if not fp.is_file():
@@ -254,14 +254,23 @@ def _wizard_port(app_dir):
             continue
         if not isinstance(data, list):
             continue
+        found = ""
         for step in data:
             if not isinstance(step, dict):
                 continue
             for item in step.get("items") or []:
-                if isinstance(item, dict) and item.get("field") == "port":
-                    v = str(item.get("initValue") or "").strip()
-                    if v.isdigit() and 1 <= int(v) <= 65535:
+                if not isinstance(item, dict):
+                    continue
+                field = str(item.get("field") or "")
+                if field != "port" and not field.lower().endswith("_port"):
+                    continue
+                v = str(item.get("initValue") or "").strip()
+                if v.isdigit() and 1 <= int(v) <= 65535:
+                    if field == "port":
                         return v
+                    found = found or v
+        if found:
+            return found
     return ""
 
 
@@ -385,6 +394,18 @@ def resolve_app_port(app_dir, item):
     return ""
 
 
+def _belongs_to_app(cname, c, app_dir):
+    """只认确实归属于某个飞牛应用的容器，避免同名/前缀相同的独立 docker compose 串号。"""
+    if cname == app_dir:
+        return True
+    labels = c.get("Labels") or {}
+    marker = "/@appcenter/" + app_dir + "/"
+    for key in ("com.docker.compose.project.working_dir", "com.docker.compose.project.config_files"):
+        if marker in str(labels.get(key) or ""):
+            return True
+    return False
+
+
 def installed_apps(state):
     """扫描所有已挂载卷的 @appcenter/*/ui/config + manifest + 运行配置/日志 + docker.sock。"""
     cs = containers() or []
@@ -427,7 +448,9 @@ def installed_apps(state):
             if not isinstance(item, dict) or item.get("noDisplay") or entry_id in seen:
                 continue
             seen.add(entry_id)
-            port = resolve_app_port(app_dir, item)
+            route = route_by_meta(state, "appcenter", "app_id", entry_id)
+            saved_port = str((route.get("meta") or {}).get("port") or "").strip() if route else ""
+            port = saved_port if saved_port.isdigit() else resolve_app_port(app_dir, item)
             if not port.isdigit():
                 # 从 compose ports 或 docker.sock 补齐模板端口变量
                 cfile = d / "docker" / "docker-compose.yaml"
@@ -444,7 +467,7 @@ def installed_apps(state):
                         pass
                 if not port.isdigit():
                     for cname, c in by_name.items():
-                        if ((c.get("Labels") or {}).get("com.docker.compose.project") == d.name) or cname.startswith(d.name):
+                        if _belongs_to_app(cname, c, d.name):
                             for p in c.get("Ports") or []:
                                 if p.get("PublicPort"):
                                     port = str(p["PublicPort"])
@@ -452,9 +475,7 @@ def installed_apps(state):
                             if port.isdigit():
                                 break
             cinfo = by_name.get(d.name) or next((c for n, c in by_name.items()
-                                                if (c.get("Labels") or {}).get("com.docker.compose.project") == d.name
-                                                or n.startswith(d.name)), None)
-            route = route_by_meta(state, "appcenter", "app_id", entry_id)
+                                                if _belongs_to_app(n, c, d.name)), None)
             if cinfo and port.isdigit():
                 pub = next((p.get("PublicPort") for p in (cinfo.get("Ports") or [])
                             if str(p.get("PublicPort")) == str(port)), None)
@@ -589,6 +610,8 @@ def alerts(state, fnos, raw, disc):
             out.append({"level": "error", "text": "Traefik 入口端口 %s 与飞牛主入口端口冲突" % port})
     if state.get("wizard_tls_mode") == "acme" and not state.get("wizard_acme_email"):
         out.append({"level": "warn", "text": "ACME 模式未填写注册邮箱"})
+    if gen.as_bool(state.get("wizard_dashboard_enable")) and not state.get("wizard_dashboard_pass"):
+        out.append({"level": "warn", "text": "已启用远程 Dashboard 但未设置密码，Dashboard 路由未生成；请在「中间件」页填写 Dashboard 密码并保存"})
     if state.get("wizard_tls_mode") == "acme" and hp != "80":
         out.append({"level": "warn", "text": "HTTP-01 挑战默认需要 80 端口对外可达"})
     if state.get("wizard_tls_mode") == "fnos" and str(state.get("wizard_cert_host_dir", "")).rstrip("/") != "/usr/trim/var/trim_connect/ssls":

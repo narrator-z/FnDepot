@@ -629,6 +629,53 @@ def t_https_only_dual_and_pq():
     assert req('POST', '/app/narratorz-traefik-Application/api/config', body={'tls_min_version': 'VersionTLS11'})[0] == 200
     assert req('POST', '/app/narratorz-traefik-Application/api/routes/delete', body={'id': 'cu-dual1'})[0] == 200
 check('HTTPS Only off dual proxy / on redirect + PQ transport sync', t_https_only_dual_and_pq)
+
+# ---------- 19. App Center port discovery accuracy ----------
+def t_app_port_resolution():
+    assert server._LOG_PORT_RE.search(b'Server is running at 0.0.0.0:58080').group(1) == b'58080'
+    assert server._LOG_PORT_RE.search(b'Uvicorn running on http://0.0.0.0:8080').group(1) == b'8080'
+    old = (server.HOST_APPS, server.APPDATA_ROOTS, server.APP_CENTER_ROOTS, server.containers)
+    try:
+        base = ROOT / 'porttest'
+        apps = base / 'apps' / 'weknora'
+        (apps / 'wizard').mkdir(parents=True)
+        (apps / 'wizard' / 'config').write_text(json.dumps([
+            {'items': [{'field': 'SERVER_PORT', 'initValue': '58080'}]}
+        ]), encoding='utf-8')
+        adata = base / 'appdata' / 'weknora'
+        adata.mkdir(parents=True)
+        (adata / 'info.log').write_text('INFO main.go:151 | Server is running at 0.0.0.0:58080\n', encoding='utf-8')
+        acenter = base / 'appcenter' / 'weknora'
+        (acenter / 'ui').mkdir(parents=True)
+        (acenter / 'ui' / 'config').write_text(json.dumps({
+            '.url': {'weknora.Application': {'title': 'WeKnora', 'port': '${SERVER_PORT}', 'url': ''}}
+        }), encoding='utf-8')
+        server.HOST_APPS = base / 'apps'
+        server.APPDATA_ROOTS = [base / 'appdata']
+        server.APP_CENTER_ROOTS = [base / 'appcenter']
+        standalone = {'Names': ['/weknora-app'], 'Image': 'app',
+                      'Labels': {'com.docker.compose.project': 'weknora',
+                                 'com.docker.compose.project.working_dir': '/vol1/1000/docker/weknora'},
+                      'Ports': [{'Type': 'tcp', 'PrivatePort': 8080, 'PublicPort': 18081}],
+                      'NetworkSettings': {'Networks': {'weknora': {}}}}
+        server.containers = lambda: [standalone]
+        assert_eq(server._wizard_port('weknora'), '58080', 'SERVER_PORT wizard field')
+        assert_eq(server._log_port('weknora'), '58080', 'Server is running at log')
+        assert server._belongs_to_app('weknora-app', standalone, 'weknora') is False
+
+        got = server.installed_apps({'routes': []})['apps'][0]
+        assert_eq(got['port'], '58080', 'app port from log/wizard')
+        assert_eq(got['container'], '', 'standalone compose must not be attached to fnOS app')
+        assert_eq(got['recommended_target'], 'http://host.docker.internal:58080', 'target from correct port')
+        saved = server.installed_apps({'routes': [
+            {'id': 'app-weknora', 'name': 'weknora', 'source': 'appcenter', 'enabled': True,
+             'meta': {'app_id': 'weknora.Application', 'port': '58081'}}
+        ]})['apps'][0]
+        assert_eq(saved['port'], '58081', 'saved user port must win')
+        assert_eq(saved['recommended_target'], 'http://host.docker.internal:58081', 'saved target')
+    finally:
+        server.HOST_APPS, server.APPDATA_ROOTS, server.APP_CENTER_ROOTS, server.containers = old
+check('App Center port discovery: log/wizard, saved port, standalone compose isolation', t_app_port_resolution)
 srv.shutdown()
 fake_docker.shutdown()
 shutil.rmtree(ROOT, ignore_errors=True)

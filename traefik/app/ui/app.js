@@ -20,6 +20,7 @@ function esc(v) {
   return String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 function tr(k) { return t(k, lang); }
+function isOn(v) { return v === true || v === 1 || v === "true" || v === "1"; }
 function hasBridge() { return sdk.isWeb === true && sdk.isStandaloneWeb === false; }
 function banner(msg, isErr) {
   const b = document.getElementById("banner");
@@ -283,7 +284,9 @@ function pageOverview() {
       '<span class="badge ' + (p.active ? "ok" : "warn") + '">' + (p.active ? "已代理" : "未加载") + '</span>' +
       (p.source === "fnos" || p.source === "wildcard" ? '<button class="ghost sm" data-go="entry">配置</button>' :
         p.source === "docker-label" ? '<span class="badge">由容器标签管理</span>' :
-        '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="' + (p.enabled ? "true" : "false") + '">' + (p.enabled ? "停用" : "启用") + '</button>' +
+        (p.enabled
+          ? '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="true">删除</button>'
+          : '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="false">启用</button>') +
         '<button class="ghost sm delProxy" data-id="' + esc(p.id) + '">' + esc(tr("del")) + '</button>') +
       '</div><div class="item-body muted">' +
       (p.source === "docker-label" ? '此路由由容器 Docker labels 直接声明，不能在本页启停或删除；请修改容器上的 <code>traefik.*</code> 标签后重启容器。<br>' : '') +
@@ -321,9 +324,9 @@ function pageEntry() {
     '<div class="row">' + fld("wizard_base_domain", "基础域名（泛域名后缀）", cfg.wizard_base_domain || dom.base, "如 example.com") +
     fld("wizard_fnos_host", "飞牛主页域名", cfg.wizard_fnos_host || dom.fnos_host, "如 fn.example.com") + '</div>' +
     '<div class="row">' + fld("domain_aliases", "别名域名（逗号分隔）", (cfg.domain_aliases || dom.aliases || []).join(", "), "写入飞牛主页 Host 规则并在总览显示") + '</div>' +
-    '<label class="check"><input type="checkbox" id="wizard_wildcard" ' + (cfg.wizard_wildcard === "true" || cfg.wizard_wildcard === true ? "checked" : "") + '> 启用泛域名兜底（*.' + esc(cfg.wizard_base_domain || dom.base) + '，ACME HTTP-01 不支持）</label>' +
-    '<label class="check"><input type="checkbox" id="fnos_proxy_enabled" ' + (cfg.fnos_proxy_enabled !== "false" ? "checked" : "") + '> 生成飞牛系统主页反代</label>' +
-    '<label class="check"><input type="checkbox" id="wizard_https_only" ' + (cfg.wizard_https_only === "true" ? "checked" : "") + '> 启用 HTTPS Only</label>' +
+    '<label class="check"><input type="checkbox" id="wizard_wildcard" ' + (isOn(cfg.wizard_wildcard) ? "checked" : "") + '> 启用泛域名兜底（*.' + esc(cfg.wizard_base_domain || dom.base) + '，ACME HTTP-01 不支持）</label>' +
+    '<label class="check"><input type="checkbox" id="fnos_proxy_enabled" ' + (cfg.fnos_proxy_enabled === undefined || isOn(cfg.fnos_proxy_enabled) ? "checked" : "") + '> 生成飞牛系统主页反代</label>' +
+    '<label class="check"><input type="checkbox" id="wizard_https_only" ' + (isOn(cfg.wizard_https_only) ? "checked" : "") + '> 启用 HTTPS Only</label>' +
     '<p class="sub">关闭时 HTTP 与 HTTPS 都直接反代（不跳转）；开启时 HTTP 一律跳转 HTTPS。</p>' +
     '<h3>端口与转发</h3><div class="row">' +
     fld("http_port", "Traefik HTTP 端口", cfg.http_port) + fld("https_port", "Traefik HTTPS 端口", cfg.https_port) +
@@ -374,6 +377,8 @@ function pageAppCenter() {
       const url = urlOf(host, "");
       const aliases = aliasHosts(host).map(a => urlOf(a, ""));
       const portOk = /^\d{2,5}$/.test(String(a.port));
+      const savedPort = (r.meta && r.meta.port) ? String(r.meta.port) : "";
+      const shownPort = savedPort || (portOk ? a.port : "");
       return '<div class="item" data-filter="' + esc((a.title + " " + a.app_id + " " + a.app_dir + " " + a.port + " " + (a.container || "")).toLowerCase()) + '"><div class="item-head">' +
         '<span class="name">' + esc(a.title) + '</span>' +
         sourceTag("appcenter") + '<span class="badge">' + esc(a.allUsers ? "所有用户" : "仅管理员") + '</span>' +
@@ -384,7 +389,7 @@ function pageAppCenter() {
         '<button class="ghost sm acToggle" data-id="' + esc(a.app_id) + '">' + (r.enabled ? "展开编辑" : "启用子域名代理") + '</button></div>' +
         '<div class="item-body" style="display:none" data-acbody="' + esc(a.app_id) + '">' +
         '<div class="row">' + fld("acSub_" + a.app_id, "子域名", sub, "自动生成 " + subHost(sub, base)) +
-        fld("acPort_" + a.app_id, "主机访问端口", portOk ? a.port : "", "已自动读取应用实际端口；读取不到时可手动填写") + '</div>' +
+        fld("acPort_" + a.app_id, "主机访问端口", shownPort, "以最后保存的端口为准；留空时自动读取应用端口") + '</div>' +
         midChips("ac", a.app_id, r.middlewares || [], r.no_default_headers) +
         '<div class="row"><label class="check"><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> 启用 Traefik 子域名代理</label>' +
         '<button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></div>' +
@@ -493,7 +498,7 @@ function pageMiddlewares() {
     fld("mp_val", "值（headers: k=v 逗号分隔；prefix: /app；fixHost: 域名；redirect: 正则=>替换）", "") + '</div>' +
     '<button id="btnAddProfile">添加预设</button></div>' +
     '<div class="card"><h2>Dashboard、BasicAuth 与全局开关</h2>' +
-    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (cfg.wizard_dashboard_enable === "true" ? "checked" : "") + '> 启用远程 Dashboard' +
+    '<label class="check"><input type="checkbox" id="wizard_dashboard_enable" ' + (isOn(cfg.wizard_dashboard_enable) ? "checked" : "") + '> 启用远程 Dashboard' +
     (ov.dashboardUrl ? '（<a href="' + esc(ov.dashboardUrl) + '" target="_blank" rel="noopener">' + esc(ov.dashboardUrl) + '</a>）' : '') + '</label>' +
     '<div class="row">' + fld("wizard_dashboard_user", "Dashboard 账号", cfg.wizard_dashboard_user || "admin") + fld("wizard_dashboard_pass", "Dashboard 密码（留空保持原密码）", "") + '</div>' +
     '<h3>BasicAuth 用户</h3><p class="sub">' + esc(users.map(u => u.user).join(", ") || "暂无") + '</p>' +
@@ -532,7 +537,7 @@ function pageLogs() {
     stat("Routers", (trk.routers || []).length) + stat("Services", (trk.services || []).length) +
     stat("Middlewares", (trk.middlewares || []).length) + stat("TLS 证书", trk.tls_certs || 0) +
     '</div><p class="sub">' + esc(trk.error || "数据来自 Traefik /api/rawdata") + '</p>' +
-    (ov.dashboardUrl && cfg.wizard_dashboard_enable === "true" ? '<p>Dashboard：<a id="btnDash" href="' + esc(ov.dashboardUrl) + '" target="_blank" rel="noopener">' + esc(ov.dashboardUrl) + '</a> <button class="ghost sm copy" data-copy="' + esc(ov.dashboardUrl) + '">' + esc(tr("copy")) + '</button></p>' : "") + '</div>' +
+    (ov.dashboardUrl && isOn(cfg.wizard_dashboard_enable) ? '<p>Dashboard：<a id="btnDash" href="' + esc(ov.dashboardUrl) + '" target="_blank" rel="noopener">' + esc(ov.dashboardUrl) + '</a> <button class="ghost sm copy" data-copy="' + esc(ov.dashboardUrl) + '">' + esc(tr("copy")) + '</button></p>' : "") + '</div>' +
     '<div class="card"><h2>日志（data/traefik.log）</h2><button id="btnLogs" class="ghost">' + esc(tr("refresh")) + '</button><pre id="logBox">加载中...</pre></div>';
 }
 function pageSettings() {
@@ -549,7 +554,9 @@ function bindPage() {
   document.querySelectorAll(".mid-chk").forEach(i => i.onchange = () => { i.parentElement.classList.toggle("on", i.checked); });
   document.querySelectorAll('input[name="dynfile"]').forEach(i => i.onchange = () => { dynName = i.value; loadDynamic(); });
   document.querySelectorAll(".toggleProxy").forEach(b => b.onclick = () =>
-    post("/routes/toggle", {id: b.dataset.id, enabled: b.dataset.enabled !== "true"}, "已切换代理状态"));
+    b.dataset.enabled === "true"
+      ? post("/routes/delete", {id: b.dataset.id}, "已删除代理")
+      : post("/routes/toggle", {id: b.dataset.id, enabled: true}, "已启用代理"));
   document.querySelectorAll(".delProxy").forEach(b => b.onclick = () => {
     if (confirm("删除该代理？")) post("/routes/delete", {id: b.dataset.id}, "已删除代理");
   });
@@ -648,19 +655,24 @@ function bindCerts() {
   };
 }
 function cleanName(s) { return String(s || "").toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-|-$/g, "") || "app"; }
-function bindAppCenter() {
+async function bindAppCenter() {
   document.querySelectorAll(".acToggle").forEach(b => b.onclick = () => {
     const box = document.querySelector('[data-acbody="' + b.dataset.id + '"]');
     if (box) box.style.display = box.style.display === "none" ? "block" : "none";
   });
-  document.querySelectorAll(".acSave").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".acSave").forEach(b => b.onclick = async () => {
     const id = b.dataset.id, sub = val("acSub_" + id), port = val("acPort_" + id);
     const en = document.querySelector('.acEnable[data-id="' + id + '"]').checked;
     const a = apps.find(x => x.app_id === id);
     if (!a || !sub || !/^\d{2,5}$/.test(port)) return toast("请填写子域名与有效主机端口", true);
+    const oldId = (a.proxy_route && a.proxy_route.id) || "";
+    if (!en) {
+      if (oldId) await post("/routes/delete", {id: oldId}, "已取消代理并删除路由");
+      else toast("未启用代理");
+      return;
+    }
     const name = cleanName(sub);
     const mm = pickedRouteMids("ac", id);
-    const oldId = (a.proxy_route && a.proxy_route.id) || "";
     const target = (a.recommended_target && String(a.port) === String(port))
       ? a.recommended_target : "http://host.docker.internal:" + port;
     post("/routes", {replace_id: oldId, route: {
@@ -672,7 +684,7 @@ function bindAppCenter() {
     }}, "App Center 代理已保存");
   });
 }
-function bindDocker() {
+async function bindDocker() {
   document.querySelectorAll(".grpToggle").forEach(b => b.onclick = () => {
     const gw = document.getElementById("grpWrap_" + b.id.slice("grpToggle_".length));
     if (!gw) return;
@@ -683,19 +695,24 @@ function bindDocker() {
     const box = document.querySelector('[data-dkbody="' + b.dataset.name + '"]');
     if (box) box.style.display = box.style.display === "none" ? "block" : "none";
   });
-  document.querySelectorAll(".dkSave").forEach(b => b.onclick = () => {
+  document.querySelectorAll(".dkSave").forEach(b => b.onclick = async () => {
     const cname = b.dataset.name, c = dock.find(x => x.name === cname);
     if (!c) return;
     const port = document.querySelector('.dkPort[data-name="' + cname + '"]').value;
     const sub = val("dkSub_" + cname);
     const en = document.querySelector('.dkEnable[data-name="' + cname + '"]').checked;
     if (!port || !sub) return toast("请选择端口并填写子域名", true);
+    const oldId = (c.proxy_route && c.proxy_route.id) || "";
+    if (!en) {
+      if (oldId) await post("/routes/delete", {id: oldId}, "已取消代理并删除路由");
+      else toast("未启用代理");
+      return;
+    }
     const name = cleanName(sub);
     const sel = (c.ports || []).find(p => String(p.public || p.private) === String(port)) || {};
     const target = (c.networks || []).indexOf("trim-default") >= 0
       ? "http://" + cname + ":" + (sel.private || port) : "http://host.docker.internal:" + port;
     const mm = pickedRouteMids("dk", cname);
-    const oldId = (c.proxy_route && c.proxy_route.id) || "";
     post("/routes", {replace_id: oldId, route: {
       id: oldId || ("dk-" + name), name: name, source: "docker", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,

@@ -16,7 +16,7 @@ let src = fs.readFileSync(path.join(uiDir, "app.js"), "utf8")
   .replace('./vendor/trim-web-app.bin', path.join(tmp, "sdk.mjs"))
   .replace('./i18n.js', path.join(uiDir, "i18n.js"));
 src += '\nglobalThis.__pages={pageOverview,pageDirectory,pageEntry,pageCerts,pageAppCenter,pageDocker,pageCustom,pageMiddlewares,pageDynamic,pageLogs,pageSettings};\n';
-src += 'globalThis.__bind={bindPage,bindOverview,bindAppCenter,bindDocker,bindCustom,bindMiddlewares,bindDynamic,bindCerts,saveConfig,setTab:function(t){tab=t;},baseDomain,midChips,pickedMids};\n';
+src += 'globalThis.__bind={bindPage,bindOverview,bindAppCenter,bindDocker,bindCustom,bindMiddlewares,bindDynamic,bindCerts,bindLogs,bindSettings,saveConfig,setTab:function(t){tab=t;},baseDomain,midChips,pickedMids};\n';
 const appFile = path.join(tmp, "app.mjs");
 fs.writeFileSync(appFile, src);
 
@@ -106,12 +106,13 @@ globalThis.confirm=()=>true;
 const posts=[];
 const data={
   "/api/session":{isAdmin:true,username:"1000",readOnly:false,hasUid:true},
-  "/api/overview":{dashboardUrl:"https://traefik.example.com:50443/dashboard",state:{wizard_base_domain:"example.com",wizard_fnos_host:"fn.example.com",domain_aliases:["example.org"],http_port:"50080",https_port:"50443",routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.example.com"],path_prefix:"/p",target:"http://192.0.2.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
+    "/api/overview":{dashboardUrl:"https://traefik.example.com:50443/dashboard",state:{wizard_base_domain:"example.com",wizard_fnos_host:"fn.example.com",domain_aliases:["example.org"],http_port:"50080",https_port:"50443",wizard_wildcard:true,wizard_dashboard_enable:true,wizard_https_only:true,routes:[{id:"cu-web",name:"web",source:"custom",enabled:true,subdomain:"web",domains:["web.example.com"],path_prefix:"/p",target:"http://192.0.2.11:16601",middlewares:["strip-xff"],no_default_headers:false,servers_transport:""}],middleware_profiles:[]},
     fnos:{http_port:16666,https_port:56667,firewall_ports:[80,443],cert_inventory:[{domain:"example.com",fullchain:"/usr/trim/var/trim_connect/ssls/fullchain.pem",privateKey:"/usr/trim/var/trim_connect/ssls/privkey.pem",san:["example.com","*.example.com"],validTo:"2027-01-01T00:00:00Z"}],gateway_hosts:[]},
     traefik:{ok:true,routers:["fnos-system-https@file"],services:[],middlewares:[],tls_certs:1},
-    certs:[],alerts:[],proxies:[],domain:{base:"example.com",fnos_host:"fn.example.com",aliases:["example.org"],wildcard:false},
+    certs:[],alerts:[],proxies:[{id:"cu-web",source:"custom",name:"web",enabled:true,active:true,domains:["web.example.com"],target:"http://192.0.2.11:16601",middlewares:[],priority:10},{id:"dk-note",source:"docker",name:"note",enabled:false,active:false,domains:["note.example.com"],target:"http://192.0.2.12:22300",middlewares:[],priority:10}],domain:{base:"example.com",fnos_host:"fn.example.com",aliases:["example.org"],wildcard:false},
     available_middlewares:["global-security","basic-auth","strip-xff"]},
-  "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
+    "/api/apps/installed":{ok:true,apps:[{app_id:"1panel.Application",app_dir:"1panel",title:"1Panel",port:"18090",url:"/",protocol:"http",container:"1Panel",networks:["docker_default"],proxy_route:null},
+    {app_id:"WeKnora.Application",app_dir:"weknora",title:"WeKnora",port:"18081",url:"",protocol:"http",container:"",networks:[],proxy_route:{id:"app-weknora",enabled:true,subdomain:"weknora",meta:{app_id:"WeKnora.Application",port:"58080"}}},
     {app_id:"Gitea.Application",app_dir:"gitea",title:"Gitea",port:"${port}",url:"",protocol:"http",container:"Gitea",networks:["trim-default"],proxy_route:null}]},
   "/api/discovery/docker":{ok:true,containers:[{name:"ntfy",image:"binwiederhier/ntfy",networks:["trim-default"],ports:[{private:80,public:12380}],recommended_target:"http://ntfy:12380",proxy_route:null,label_routed:true,compose_project:"notify",label_routes:[{name:"ntfy",rule:"Host(`ntfy.example.com`)"}]},{name:"other",image:"nginx",networks:["trim-default"],ports:[{private:80,public:8080}],recommended_target:"http://other:80",proxy_route:null,label_routes:[],compose_project:"webstack"},{name:"other2",image:"nginx",networks:["trim-default"],ports:[{private:9000,public:19000}],recommended_target:"http://other2:9000",proxy_route:{id:"dk-other2",enabled:true},label_routes:[],compose_project:"webstack"},{name:"solo-app",image:"alpine",networks:["trim-default"],ports:[{private:3000}],recommended_target:"http://host.docker.internal:3000",proxy_route:null,label_routes:[],compose_project:"solo"}]},
   "/api/dynamic":{files:[{name:"zz-generated-http.yml",size:123,mtime:1,generated:true},{name:"external-service.yml",size:88,mtime:2,generated:false}]},
@@ -227,5 +228,71 @@ document.getElementById("saveCfg").onclick();
 await new Promise(r=>setTimeout(r,30));
 const cfgPost=posts[posts.length-1];
 if(!cfgPost || cfgPost.path!=="/api/config" || !Array.isArray(cfgPost.body.trusted_ips) || cfgPost.body.trusted_ips.length!==2) { errs++; console.error("TRUSTED_IPS ARRAY FAIL", JSON.stringify(cfgPost && cfgPost.body && cfgPost.body.trusted_ips)); }
+// 布尔型向导值（true / "true"）都应正确渲染为勾选
+show("pageEntry");
+if(!document.getElementById("wizard_wildcard").checked || !document.getElementById("wizard_https_only").checked) { errs++; console.error("BOOL WIZARD CHECKBOX FAIL"); }
+show("pageMiddlewares");
+if(!document.getElementById("wizard_dashboard_enable").checked) { errs++; console.error("BOOL DASHBOARD CHECKBOX FAIL"); }
+// App Center 显示最后保存的端口，而不是探测到的端口
+show("pageAppCenter"); globalThis.__bind.bindAppCenter();
+if(ids["acPort_WeKnora.Application"].value!=="58080") { errs++; console.error("SAVED PORT DISPLAY FAIL", ids["acPort_WeKnora.Application"].value); }
+// 取消勾选并保存 = 删除路由（不产生 enabled=false 的残留）
+const beforeDel=posts.length;
+document.querySelector('.acEnable[data-id="WeKnora.Application"]').checked=false;
+await document.querySelector('.acSave[data-id="WeKnora.Application"]').onclick();
+await new Promise(r=>setTimeout(r,60));
+if(posts.length!==beforeDel+1 || posts[beforeDel].path!=="/api/routes/delete" || posts[beforeDel].body.id!=="app-weknora") { errs++; console.error("APP CENTER UNCHECK DELETE FAIL", JSON.stringify(posts.slice(beforeDel))); }
+show("pageDocker"); await globalThis.__bind.bindDocker();
+const beforeDkDel=posts.length;
+document.querySelector('.dkEnable[data-name="other2"]').checked=false;
+document.querySelector('.dkPort[data-name="other2"]').value="19000";
+ids["dkSub_other2"].value="other2";
+await document.querySelector('.dkSave[data-name="other2"]').onclick();
+await new Promise(r=>setTimeout(r,60));
+if(posts.length!==beforeDkDel+1 || posts[beforeDkDel].path!=="/api/routes/delete" || posts[beforeDkDel].body.id!=="dk-other2") { errs++; console.error("DOCKER UNCHECK DELETE FAIL", JSON.stringify(posts.slice(beforeDkDel))); }
+// 总览：启用路由显示「删除」，停用路由显示「启用」
+show("pageOverview"); globalThis.__bind.bindPage();
+await new Promise(r=>setTimeout(r,60));
+const delBtn=byClass.toggleProxy.find(b=>b.dataset.enabled==="true");
+const enBtn=byClass.toggleProxy.find(b=>b.dataset.enabled==="false");
+const ovHtml2=document.getElementById("content").innerHTML;
+if(!delBtn || !enBtn || !ovHtml2.includes("data-enabled=\"true\">删除") || !ovHtml2.includes("data-enabled=\"false\">启用")) { errs++; console.error("OVERVIEW TOGGLE BUTTON FAIL"); }
+const beforeOvDel=posts.length;
+if(delBtn) delBtn.onclick();
+await new Promise(r=>setTimeout(r,60));
+if(!posts[beforeOvDel] || posts[beforeOvDel].path!=="/api/routes/delete") { errs++; console.error("OVERVIEW DELETE FAIL"); }
+if(enBtn) enBtn.onclick();
+await new Promise(r=>setTimeout(r,60));
+if(!posts[beforeOvDel+1] || posts[beforeOvDel+1].path!=="/api/routes/toggle" || posts[beforeOvDel+1].body.enabled!==true) { errs++; console.error("OVERVIEW ENABLE FAIL"); }
+// 其余交互入口逐一触发，确保无未绑定/抛错
+show("pageAppCenter"); globalThis.__bind.bindAppCenter();
+document.querySelector('.acToggle[data-id="1panel.Application"]').onclick();
+show("pageDocker"); globalThis.__bind.bindDocker();
+document.querySelector('.dkToggle[data-name="other2"]').onclick();
+show("pageMiddlewares"); globalThis.__bind.bindMiddlewares();
+document.querySelector('.rtMidSave[data-id="cu-web"]').onclick();
+document.querySelector('.delProfile[data-name="my-hdr"]') && document.querySelector('.delProfile[data-name="my-hdr"]').onclick();
+ids["mp_name"].value="my-req"; ids["mp_type"].value="headers"; ids["mp_val"].value="X-A=1";
+document.getElementById("btnAddProfile").onclick();
+ids["ba_user"].value="bob"; ids["ba_pass"].value="secret123";
+document.getElementById("btnAddUser").onclick();
+ids["t_name"].value="grpc2"; ids["t_addr"].value="host.docker.internal:56667";
+document.getElementById("btnAddTcp").onclick();
+ids["impText"].value="http:\n  routers: {}";
+document.getElementById("btnImpPreview").onclick();
+document.getElementById("btnImpApply").onclick();
+await new Promise(r=>setTimeout(r,30));
+show("pageDynamic"); globalThis.__bind.bindDynamic();
+document.getElementById("btnDynLoad").onclick();
+document.getElementById("btnDynReload").onclick();
+show("pageLogs"); globalThis.__bind.bindLogs();
+show("pageSettings"); globalThis.__bind.bindSettings();
+document.getElementById("btnReload").onclick();
+document.getElementById("btnRestart2").onclick();
+document.getElementById("btnOpenSettings").onclick();
+show("pageOverview"); globalThis.__bind.bindPage();
+byClass.copy && byClass.copy[0] && byClass.copy[0].onclick();
+ids["filterProxies"].value="web";
+ids["filterProxies"].oninput();
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);
