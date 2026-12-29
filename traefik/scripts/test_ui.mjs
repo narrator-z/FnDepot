@@ -127,6 +127,7 @@ globalThis.fetch=async (u,opt)=>{
 await import(pathToFileURL(appFile).href);
 await new Promise(r=>setTimeout(r,60));
 let errs=0;
+if(document.getElementById("badge").textContent!=="管理员") { errs++; console.error("SESSION LOAD FAIL"); }
 const show=(n)=>{ document.getElementById("content").innerHTML=globalThis.__pages[n](); };
 for(const [name,fn] of Object.entries(globalThis.__pages)){
   try { show(name); const html=document.getElementById("content").innerHTML; if(typeof html!=="string"||html.length<50) throw new Error("empty html"); console.log("RENDER OK",name,html.length); }
@@ -140,11 +141,11 @@ const acEnable=document.querySelector('.acEnable[data-id="1panel.Application"]')
 document.querySelector('[data-midgroup="ac|1panel.Application"] input[value="basic-auth"]').checked=true;
 document.querySelector('.acSave[data-id="1panel.Application"]').onclick();
 show("pageDocker"); globalThis.__bind.bindDocker();
-ids["dkSub_ntfy"].value="ntfy";
-document.querySelector('.dkPort[data-name="ntfy"]').value="12380";
-document.querySelector('.dkEnable[data-name="ntfy"]').checked=true;
-
-document.querySelector('.dkSave[data-name="ntfy"]').onclick();
+if(document.querySelector('.dkSave[data-name="ntfy"]') || document.querySelector('.dkEnable[data-name="ntfy"]')) { errs++; console.error("DOCKER LABEL CONTROLS SHOULD BE HIDDEN"); }
+ids["dkSub_other"].value="other";
+document.querySelector('.dkPort[data-name="other"]').value="8080";
+document.querySelector('.dkEnable[data-name="other"]').checked=true;
+document.querySelector('.dkSave[data-name="other"]').onclick();
 show("pageCustom"); globalThis.__bind.bindCustom();
 ids["cu_name"].value="pve"; ids["cu_sub"].value="pve"; ids["cu_url"].value="https://192.0.2.10:8006";
 

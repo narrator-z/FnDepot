@@ -337,6 +337,11 @@ def t_routes_and_mw():
     _, st = req('GET', '/app/narratorz-traefik-Application/api/config')
     assert [r for r in st['routes'] if r['id'] == 'another-id'][0]['enabled'] is False
     assert req('POST', '/app/narratorz-traefik-Application/api/routes/toggle', body={'id': 'missing-id', 'enabled': True})[0] == 400
+    assert req('POST', '/app/narratorz-traefik-Application/api/routes/delete', body={'id': 'missing-id'})[0] == 400
+    label_route = {'id': 'cu-app', 'name': 'app', 'source': 'custom', 'enabled': True, 'subdomain': 'app',
+                   'domains': ['app.example.com'], 'path_prefix': '', 'strip_prefix': False,
+                   'target': 'http://192.0.2.30:80', 'entrypoints': ['websecure'], 'tls': True, 'priority': 10}
+    assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': label_route})[0] == 400, 'Docker label route must not be overridable by a file route'
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': {'name': 'bad name!', 'source': 'custom'}})[0] == 400
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': dict(route2, id='bad-target', target='ftp://x')})[0] == 400
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': dict(route2, id='bad-mid', name='badmid', middlewares=['not-exist-mw'])})[0] == 400

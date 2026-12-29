@@ -568,6 +568,17 @@ def proxies_summary(state, fnos, raw, disc=None):
     return out
 
 
+def docker_label_names(state):
+    """容器 Docker labels 声明的 Traefik 路由名：文件路由无法修改/停用它们。"""
+    names = set()
+    for c in docker_discovery(state).get("containers", []):
+        if not c.get("label_routed"):
+            continue
+        for lr in c.get("label_routes") or []:
+            names.add(lr["name"])
+    return names
+
+
 def alerts(state, fnos, raw, disc):
     out = []
     hp, sp = str(state.get("http_port", "")), str(state.get("https_port", ""))
@@ -894,6 +905,11 @@ class Handler(BaseHTTPRequestHandler):
                 item = dict(body.get("route") or {})
                 if not NAME_RE.fullmatch(str(item.get("name", ""))):
                     raise ValueError("非法路由名")
+                label_names = docker_label_names(state)
+                replace_id = str(body.get("replace_id") or "")
+                replaced = [r for r in state["routes"] if r.get("id") == replace_id]
+                if item["name"] in label_names or any(r.get("name") in label_names for r in replaced):
+                    raise ValueError("路由 %s 由容器 Docker 标签直接管理（traefik.http.routers.*），本应用无法修改或停用；请在容器标签中修改后重启容器" % item["name"])
                 item.setdefault("id", item["source"] + "-" + item["name"] if item.get("source") else "r-" + item["name"])
                 item.setdefault("enabled", True)
                 norm_mids = []
@@ -904,7 +920,6 @@ class Handler(BaseHTTPRequestHandler):
                     norm_mids.append(mn)
                 item["middlewares"] = norm_mids
                 item["no_default_headers"] = bool(item.get("no_default_headers"))
-                replace_id = str(body.get("replace_id") or "")
                 state["routes"] = [r for r in state["routes"] if r.get("id") != item["id"] and r.get("name") != item["name"]]
                 if replace_id:
                     state["routes"] = [r for r in state["routes"] if r.get("id") != replace_id]
@@ -918,13 +933,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, dict(res, restarted=True))
             if rest == "/api/routes/toggle":
                 rid = str(body.get("id", ""))
+                label_names = docker_label_names(state)
                 for r in state["routes"]:
                     if r.get("id") == rid:
+                        if r.get("name") in label_names:
+                            raise ValueError("路由 %s 由容器 Docker 标签直接管理，停用文件路由不会生效；请在容器标签中修改" % r.get("name"))
                         r["enabled"] = bool(body.get("enabled"))
                         return self._send(200, regenerate(state))
                 raise ValueError("路由不存在: " + rid)
             if rest == "/api/routes/delete":
                 rid = str(body.get("id", ""))
+                found = [r for r in state["routes"] if r.get("id") == rid]
+                if not found:
+                    raise ValueError("路由不存在: " + rid)
+                label_names = docker_label_names(state)
+                if found[0].get("name") in label_names:
+                    raise ValueError("路由 %s 由容器 Docker 标签直接管理，删除文件路由不会停用它；请修改容器标签" % found[0].get("name"))
                 state["routes"] = [r for r in state["routes"] if r.get("id") != rid]
                 return self._send(200, regenerate(state))
             if rest == "/api/middlewares":

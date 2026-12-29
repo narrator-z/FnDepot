@@ -209,6 +209,7 @@ function applyPlatformConfig(pc) {
 }
 async function load() {
   try {
+    session = await api("/session").catch(() => ({}));
     ov = await api("/overview");
     cfg = ov.state || {};
     apps = ((await api("/apps/installed").catch(() => ({apps: []}))).apps) || [];
@@ -281,10 +282,12 @@ function pageOverview() {
       '<span class="meta">' + (p.domains || []).map(d => linkOf(urlOf(d, p.path_prefix || ""))).join(" || ") + ' → ' + linkOf(p.target) + '</span>' +
       '<span class="badge ' + (p.active ? "ok" : "warn") + '">' + (p.active ? "已代理" : "未加载") + '</span>' +
       (p.source === "fnos" || p.source === "wildcard" ? '<button class="ghost sm" data-go="entry">配置</button>' :
-        p.source === "docker-label" ? '<span class="badge">标签管理</span>' :
+        p.source === "docker-label" ? '<span class="badge">由容器标签管理</span>' :
         '<button class="ghost sm toggleProxy" data-id="' + esc(p.id) + '" data-enabled="' + (p.enabled ? "true" : "false") + '">' + (p.enabled ? "停用" : "启用") + '</button>' +
         '<button class="ghost sm delProxy" data-id="' + esc(p.id) + '">' + esc(tr("del")) + '</button>') +
-      '</div><div class="item-body muted">中间件：' + esc((p.middlewares || []).join(", ") || "默认全局") + ' · 优先级 ' + esc(p.priority || 10) +
+      '</div><div class="item-body muted">' +
+      (p.source === "docker-label" ? '此路由由容器 Docker labels 直接声明，不能在本页启停或删除；请修改容器上的 <code>traefik.*</code> 标签后重启容器。<br>' : '') +
+      '中间件：' + esc((p.middlewares || []).join(", ") || "默认全局") + ' · 优先级 ' + esc(p.priority || 10) +
       (p.source === "tcp" ? '' : (() => {
         const al = (p.domains || []).flatMap(d => aliasHosts(d).map(a => urlOf(a, p.path_prefix || "")));
         return al.length ? '<br>别名 URL：' + al.map(linkOf).join(" || ") : '';
@@ -405,9 +408,11 @@ function pageDocker() {
       (c.state !== "running" ? '<span class="badge warn">' + esc(c.status || c.state) + '</span>' : '') +
       '<span class="meta">' + esc(c.image) + ' · ' + esc((c.networks || []).join(", ")) + '</span>' +
       '<span class="badge ' + (r.enabled || c.label_routed ? "ok" : "") + '">' + (r.enabled || c.label_routed ? "已代理" : "未代理") + '</span>' +
-      '<button class="ghost sm dkToggle" data-name="' + esc(c.name) + '">展开配置</button></div>' +
+      (c.label_routed ? '' : '<button class="ghost sm dkToggle" data-name="' + esc(c.name) + '">展开配置</button>') + '</div>' +
       (c.label_routed ? '<div class="item-body" style="padding-top:6px">' + (c.label_routes || []).map(x =>
-        '<div class="muted">标签路由 <code>' + esc(x.name) + '</code>：<code>' + esc(x.rule) + '</code></div>').join("") + '</div>' : '') +
+        '<div class="muted">标签路由 <code>' + esc(x.name) + '</code>：<code>' + esc(x.rule) + '</code></div>').join("") +
+        '<p class="sub">此容器的 Traefik 路由由 Docker labels 直接声明，本页的启用/保存/删除不会修改或停用它。要改域名、端口或停用，请修改容器上的 <code>traefik.*</code> 标签并重启容器。</p></div>' : '') +
+      (c.label_routed ? '' :
       '<div class="item-body" style="display:none" data-dkbody="' + esc(c.name) + '">' +
       '<div class="row">' +
       '<div class="field"><label>代理端口</label><select class="dkPort" data-name="' + esc(c.name) + '">' +
@@ -418,7 +423,7 @@ function pageDocker() {
       '<div class="row"><label class="check"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 启用反代</label>' +
       '<button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button>' +
       (r.id ? '<button class="ghost sm delProxy" data-id="' + esc(r.id) + '">删除代理</button>' : '') + '</div>' +
-      '<p class="sub">目标：<code>' + esc(c.recommended_target || "") + '</code></p></div></div>';
+      '<p class="sub">目标：<code>' + esc(c.recommended_target || "") + '</code></p></div>') + '</div>';
   };
   return '<div class="card"><h2>Docker 自动发现（' + dock.length + '，' + keys.length + ' 个 compose 分组）</h2>' +
     '<p class="sub">按 Docker Compose 项目分组。包含通过 <code>traefik.enable</code> 标签启用的容器（' + labelCount + ' 个，已由 Docker provider 直接生效，无需在此重复建文件路由）。其余容器统一走 trim-default 网络：同网络用容器名直连，其他用 host.docker.internal。</p>' +
