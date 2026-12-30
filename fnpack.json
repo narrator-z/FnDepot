@@ -74,7 +74,7 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "false",
-    "size": "125789.74KB",
+    "size": "118178.27KB",
     "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vagents-anywhere-1.0.0/agents-anywhere.fpk",
     "changelog": "1.0.0 首个版本：Agents Anywhere v3.0.1 自托管栈的飞牛原生实现（无 Docker）。Web 工作台（Next.js standalone）、FastAPI 控制面、MeshCall 路由、PostgreSQL 17 均以本机进程运行；依赖飞牛应用中心 nodejs_v22 / python312 / redis；用内置轻量 Node 反向代理替代 Caddy（自签证书由 openssl 生成，管理台可下载 CA），不依赖 FRP 与 MinIO；统一网关管理台 /app/agents-anywhere 提供状态、日志、初始化口令与证书下载；可选本机 Connector（首次启用按需 npm 安装 anywhere-cli）；不含云盘对象存储、端口预览与离线推送。支持同一设备多端口/多域名入口：浏览器多入口通过代理层一次性 ticket 同步共享登录态与客户端身份（地址栏不跳转、不按 origin 隔离），额外入口的 API/SSE/WebSocket 走显式 CORS 白名单。"
   }
