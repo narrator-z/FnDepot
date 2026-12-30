@@ -1,0 +1,22 @@
+#!/bin/bash
+# 升级前：尽力做一次数据库逻辑备份到数据目录 backup/（保留最近 5 份）。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+PG_BIN="$ROOT_DIR/postgres/bin"
+if [ -x "$PG_BIN/pg_dump" ] && [ -f "$VAR/pgdata/PG_VERSION" ]; then
+    if LD_LIBRARY_PATH="$ROOT_DIR/postgres/lib:${LD_LIBRARY_PATH:-}" "$PG_BIN/pg_ctl" -D "$VAR/pgdata" status >/dev/null 2>&1; then
+        mkdir -p "$VAR/backup" 2>/dev/null
+        TS="$(date '+%Y%m%d-%H%M%S')"
+        OUT="$VAR/backup/aa-${TS}.sql"
+        if LD_LIBRARY_PATH="$ROOT_DIR/postgres/lib:${LD_LIBRARY_PATH:-}" "$PG_BIN/pg_dump" -h "$VAR/pgsock" -p 25432 -U aa -d aa >"$OUT" 2>>"$VAR/logs/lifecycle.log"; then
+            log "upgrade_init: database backup -> $OUT"
+            ls -1t "$VAR/backup"/aa-*.sql 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old"; done
+        else
+            rm -f "$OUT" 2>/dev/null
+            log "upgrade_init: pg_dump failed (will continue upgrade)"
+        fi
+    fi
+fi
+log "upgrade_init done"
+exit 0

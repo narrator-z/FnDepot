@@ -1,0 +1,16 @@
+#!/bin/bash
+# 配置变更后：重新生成配置；若应用正在运行则重启以应用新配置。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+"$PY" "$SERVER_ROOT/config_gen.py" update >>"$VAR/logs/lifecycle.log" 2>&1
+if [ -f "$VAR/run/supervisor.pid" ]; then
+    pid="$(cat "$VAR/run/supervisor.pid" 2>/dev/null)"
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        log "config changed, restarting app"
+        "$DIR/main" stop >>"$VAR/logs/lifecycle.log" 2>&1
+        "$DIR/main" start >>"$VAR/logs/lifecycle.log" 2>&1
+    fi
+fi
+log "config_callback done"
+exit 0

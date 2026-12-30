@@ -1,0 +1,29 @@
+{
+    ".url": {
+        "agents-anywhere.main": {
+            "title": "Agents Anywhere",
+            "icon": "images/icon_{0}.png",
+            "type": "iframe",
+            "protocol": "",
+            "gatewayPrefix": "/app/agents-anywhere",
+            "gatewaySocket": "app.sock",
+            "url": "/app/agents-anywhere",
+            "allUsers": false,
+            "control": {
+                "accessPerm": "readonly"
+            },
+            "feature": {
+                "app": {
+                    "navigationStyle": "default",
+                    "navigationBarTextStyle": "auto",
+                    "navigationBarBackgroundColor": "auto",
+                    "statusBarStyle": "default",
+                    "backgroundColor": "auto",
+                    "pageOrientation": "auto",
+                    "desktopMode": "auto",
+                    "hideCopyLink": false
+                }
+            }
+        }
+    }
+}

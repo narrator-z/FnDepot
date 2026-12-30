@@ -1,0 +1,10 @@
+#!/bin/bash
+# 卸载前：停止应用进程。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+if [ -x "$DIR/main" ]; then
+    "$DIR/main" stop >>"$VAR/logs/lifecycle.log" 2>&1
+fi
+log "uninstall_init done"
+exit 0

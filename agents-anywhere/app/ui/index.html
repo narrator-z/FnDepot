@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agents Anywhere · 飞牛控制台</title>
+<link rel="stylesheet" href="/app/agents-anywhere/styles.css">
+</head>
+<body>
+<main class="wrap">
+  <header class="hero">
+    <div class="brand">
+      <img src="/app/agents-anywhere/images/icon_64.png" alt="" width="44" height="44">
+      <div>
+        <h1>Agents Anywhere</h1>
+        <p class="sub">跨设备 Agent 工作台 · 飞牛原生自托管</p>
+      </div>
+    </div>
+    <span id="statusPill" class="pill">检测中…</span>
+  </header>
+
+  <section class="card">
+    <h2>访问入口</h2>
+    <div class="row"><span class="label">工作台 / 服务器地址</span><a id="publicUrl" class="mono link" target="_blank" rel="noopener">—</a></div>
+    <div class="row"><span class="label">控制面 API</span><code id="apiUrl" class="mono">—</code></div>
+    <div class="row" id="originsRow"><span class="label">允许的其它入口</span><code id="origins" class="mono">—</code></div>
+    <div class="row"><span class="label">首次初始化口令</span><span class="token"><code id="setupToken" class="mono">—</code><button id="copyToken" class="btn ghost small" type="button">复制</button></span></div>
+    <div class="row" id="caRow"><span class="label">自签根证书</span><a id="caLink" class="btn ghost small" href="#" target="_blank" rel="noopener">下载 agents-anywhere-ca.crt</a></div>
+    <p class="hint">首次使用：点开工作台地址 → 输入上面的初始化口令创建管理员账号。桌面端 / 手机端在登录页切换「自定义服务器」，填入工作台地址。</p>
+  </section>
+
+  <section class="card">
+    <div class="cardHead">
+      <h2>运行组件</h2>
+      <div class="actions">
+        <button id="btnRestart" class="btn" type="button">重启应用</button>
+        <button id="btnStop" class="btn danger" type="button">停止应用</button>
+      </div>
+    </div>
+    <div id="components" class="grid"></div>
+    <div id="warnings" class="warnings"></div>
+  </section>
+
+  <section class="card">
+    <div class="cardHead">
+      <h2>日志</h2>
+      <div class="actions">
+        <select id="logName">
+          <option value="control">control（控制面）</option>
+          <option value="supervisor">supervisor（监督器）</option>
+          <option value="postgres">postgres（数据库）</option>
+          <option value="router">router（Mesh 路由）</option>
+          <option value="web">web（工作台）</option>
+          <option value="proxy">proxy（反向代理）</option>
+          <option value="gateway">gateway（管理台）</option>
+          <option value="connector">connector（本机节点）</option>
+        </select>
+        <button id="btnLogs" class="btn ghost" type="button">刷新</button>
+      </div>
+    </div>
+    <pre id="logView" class="log">加载中…</pre>
+  </section>
+
+  <section class="card notes">
+    <h2>使用说明</h2>
+    <ul>
+      <li>管理台经飞牛统一网关登录校验，仅管理员可执行重启 / 停止操作。</li>
+      <li>运行时复用飞牛官方 Node.js v22、Python 3.12 应用与 Redis 应用；PostgreSQL 17、MeshCall 路由与内置 Node 反向代理随应用以本机进程运行，数据保存在应用数据目录，升级不丢。</li>
+      <li>自签证书：把根证书安装到手机 / 电脑的信任列表后，客户端才能正常连接 HTTPS / WSS；也可在应用设置改用自有证书，或前置 Traefik / Lucky 反代后选择 HTTP 模式。</li>
+      <li>本机工作节点（Connector）：开启后首次启动会用飞牛 Node.js v22 的 npm 安装 anywhere-cli 到应用数据目录 <code>connector-runtime/</code>（需联网）；随后用其中的 <code>node_modules/anywhere-cli/bin/anywhere-cli.mjs login --server &lt;工作台地址&gt;</code> 完成设备登录，日志见「connector」。</li>
+      <li>本版不含云盘对象存储（S3/MinIO）、端口预览（FRP 泛域名）与离线推送配置；核心对话、终端、文件与审批功能完整可用。</li>
+    </ul>
+  </section>
+</main>
+<script src="/app/agents-anywhere/app.js"></script>
+</body>
+</html>

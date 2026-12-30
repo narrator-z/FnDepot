@@ -1,0 +1,18 @@
+#!/bin/bash
+# 卸载后：按卸载向导选择处理应用私有数据（keep=保留 / delete=删除）。
+# Redis / MinIO 是飞牛应用中心独立应用，这里不会触碰。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+if [ "${wizard_data_action:-keep}" = "delete" ]; then
+    for d in "$VAR" "$ETC" "$HOME_DIR" "$TMP"; do
+        if [ -n "$d" ] && [ -d "$d" ]; then
+            find "$d" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} + 2>/dev/null
+        fi
+    done
+    log "uninstall_callback: app data deleted"
+else
+    log "uninstall_callback: app data kept"
+fi
+rm -f "$SOCKET" "$APPDEST/target/app.sock" 2>/dev/null
+exit 0

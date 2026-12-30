@@ -1,0 +1,143 @@
+#!/bin/bash
+# Agents Anywhere fnOS 生命周期入口：start | stop | restart | status
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+
+PID_FILE="$VAR/run/supervisor.pid"
+LOG_FILE="$VAR/logs/supervisor.log"
+SOCKET="$APPDEST/app.sock"
+
+is_running() {
+    [ -f "$PID_FILE" ] || return 1
+    local pid
+    pid="$(cat "$PID_FILE" 2>/dev/null)"
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null
+}
+
+runtime_port() {
+    "$PY" - "$ETC" <<'PY' 2>/dev/null
+import json, sys
+try:
+    print(int(json.load(open(sys.argv[1] + "/runtime.json"))["port"]))
+except Exception:
+    print(18443)
+PY
+}
+
+health_ok() {
+    local rt="$ETC/runtime.json"
+    [ -f "$rt" ] || return 1
+    "$PY" - "$rt" <<'PY' 2>/dev/null
+import json, socket, sys, urllib.request
+rt = json.load(open(sys.argv[1]))
+try:
+    with urllib.request.urlopen("http://127.0.0.1:%d/readyz" % int(rt["control_port"]), timeout=2) as r:
+        if not (200 <= r.status < 400):
+            sys.exit(1)
+except Exception:
+    sys.exit(1)
+try:
+    with socket.create_connection(("127.0.0.1", int(rt["port"])), timeout=2):
+        pass
+except Exception:
+    sys.exit(1)
+sys.exit(0)
+PY
+}
+
+ensure_exec_bits() {
+    [ -f "$ROOT_DIR/router/meshcall-router" ] && chmod +x "$ROOT_DIR/router/meshcall-router" 2>/dev/null
+    [ -f "$ROOT_DIR/proxy/caddy" ] && chmod +x "$ROOT_DIR/proxy/caddy" 2>/dev/null
+    [ -d "$ROOT_DIR/postgres/bin" ] && chmod +x "$ROOT_DIR/postgres/bin/"* 2>/dev/null
+    [ -d "$ROOT_DIR/postgres/lib" ] && chmod +x "$ROOT_DIR/postgres/lib/"*.so* 2>/dev/null
+    return 0
+}
+
+do_start() {
+    if is_running; then
+        if health_ok; then
+            log "already running (pid $(cat "$PID_FILE"))"
+            return 0
+        fi
+    else
+        if [ ! -f "$SERVER_ROOT/supervisor.py" ]; then
+            log "ERROR: $SERVER_ROOT/supervisor.py not found"
+            return 1
+        fi
+        if [ ! -x "$PY" ]; then
+            log "ERROR: python312 runtime not found at $PY"
+            return 1
+        fi
+        rm -f "$SOCKET" "$APPDEST/target/app.sock" 2>/dev/null
+        "$PY" "$SERVER_ROOT/config_gen.py" regenerate >>"$LOG_FILE" 2>&1 || { log "ERROR: config generation failed"; return 1; }
+        ensure_exec_bits
+        log "starting supervisor (root=$ROOT_DIR port=$(runtime_port))"
+        if command -v setsid >/dev/null 2>&1; then
+            setsid "$PY" "$SERVER_ROOT/supervisor.py" >>"$LOG_FILE" 2>&1 </dev/null &
+        else
+            nohup "$PY" "$SERVER_ROOT/supervisor.py" >>"$LOG_FILE" 2>&1 </dev/null &
+        fi
+        echo $! >"$PID_FILE"
+    fi
+
+    local i=0
+    while [ "$i" -lt 120 ]; do
+        if is_running && health_ok; then
+            log "ready (public port $(runtime_port))"
+            return 0
+        fi
+        if ! is_running; then
+            log "ERROR: supervisor exited during startup"
+            tail -n 30 "$LOG_FILE" 2>/dev/null
+            return 1
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+    log "ERROR: not ready after 120s"
+    tail -n 30 "$LOG_FILE" 2>/dev/null
+    return 1
+}
+
+do_stop() {
+    if [ -f "$PID_FILE" ]; then
+        local pid
+        pid="$(cat "$PID_FILE" 2>/dev/null)"
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            kill "$pid" 2>/dev/null
+            local i=0
+            while [ "$i" -lt 40 ]; do
+                kill -0 "$pid" 2>/dev/null || break
+                sleep 1
+                i=$((i + 1))
+            done
+            kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null
+            log "stopped supervisor pid=$pid"
+        fi
+        rm -f "$PID_FILE" 2>/dev/null
+    fi
+    # 兜底：监督器被强杀时清理残留 PostgreSQL 与 socket
+    if [ -x "$ROOT_DIR/postgres/bin/pg_ctl" ] && [ -f "$VAR/pgdata/PG_VERSION" ]; then
+        if "$ROOT_DIR/postgres/bin/pg_ctl" -D "$VAR/pgdata" status >/dev/null 2>&1; then
+            LD_LIBRARY_PATH="$ROOT_DIR/postgres/lib:${LD_LIBRARY_PATH:-}" "$ROOT_DIR/postgres/bin/pg_ctl" -D "$VAR/pgdata" -m fast -w -t 30 stop >/dev/null 2>&1
+        fi
+    fi
+    rm -f "$SOCKET" "$APPDEST/target/app.sock" 2>/dev/null
+    return 0
+}
+
+case "${1:-}" in
+    start)   do_start ;;
+    stop)    do_stop ;;
+    restart) do_stop; do_start ;;
+    status)
+        if is_running && health_ok; then exit 0; fi
+        exit 3
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart|status}"
+        exit 1
+        ;;
+esac

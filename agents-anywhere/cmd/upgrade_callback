@@ -1,0 +1,8 @@
+#!/bin/bash
+# 升级后：按现有 state/secrets 重新生成配置（保留数据目录）。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+"$PY" "$SERVER_ROOT/config_gen.py" update 2>&1 | tee -a "$VAR/logs/lifecycle.log"
+log "upgrade_callback done"
+exit 0

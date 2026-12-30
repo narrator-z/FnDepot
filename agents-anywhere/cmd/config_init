@@ -1,0 +1,3 @@
+#!/bin/bash
+# 配置变更前：无操作（新值在 config_callback 中生效）。
+exit 0

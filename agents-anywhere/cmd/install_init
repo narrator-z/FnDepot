@@ -1,0 +1,9 @@
+#!/bin/bash
+# 安装前：只做依赖存在性提示，不阻塞安装。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+[ -x "/var/apps/python312/target/bin/python3" ] || log "WARN: 未找到飞牛 Python 3.12 运行时（python312），应用可能无法启动"
+[ -x "/var/apps/nodejs_v22/target/bin/node" ] || log "WARN: 未找到飞牛 Node.js v22 运行时（nodejs_v22），应用可能无法启动"
+log "install_init done"
+exit 0

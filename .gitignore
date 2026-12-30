@@ -10,3 +10,23 @@
 # Python 字节码缓存
 __pycache__/
 *.pyc
+
+# Agents Anywhere 构建产物（由 build/build.sh 生成，不入库；签名 fpk 入库）
+agents-anywhere/app/web/
+agents-anywhere/app/control/aa_control/
+agents-anywhere/app/control/migrations/
+agents-anywhere/app/control/site-packages/
+agents-anywhere/app/control/alembic.ini
+agents-anywhere/app/router/
+agents-anywhere/app/postgres/
+agents-anywhere/app/connector/
+agents-anywhere/app/BUILD_INFO.json
+agents-anywhere/app/app.sock
+agents-anywhere/app/etc/
+agents-anywhere/app/var/
+agents-anywhere/app/tmp/
+agents-anywhere/app/home/
+agents-anywhere/build/.work/
+agents-anywhere/build/.cache/
+agents-anywhere/build/build.log
+agents-anywhere/*.fpk

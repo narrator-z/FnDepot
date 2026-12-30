@@ -1,0 +1,8 @@
+#!/bin/bash
+# 安装后：生成初始配置与密钥（不阻塞安装）。
+set -u
+DIR="$(cd "$(dirname "$0")" && pwd)"
+. "$DIR/_common.sh"
+"$PY" "$SERVER_ROOT/config_gen.py" init 2>&1 | tee -a "$VAR/logs/lifecycle.log"
+log "install_callback done (state=$ETC/state.json)"
+exit 0

@@ -1,0 +1,11 @@
+[
+  {
+    "stepTitle": "升级说明",
+    "items": [
+      {
+        "type": "tips",
+        "helpText": "升级会保留应用数据目录（PostgreSQL 数据库、自签证书、Connector 登录态）与配置；升级前会尽力执行一次 pg_dump 备份到数据目录 backup/ 下。升级完成后控制面会自动执行数据库迁移。"
+      }
+    ]
+  }
+]

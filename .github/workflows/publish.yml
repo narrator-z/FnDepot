@@ -16,6 +16,7 @@ on:
     paths:
       - 'fnpack.json'
       - 'traefik/**'
+      - 'agents-anywhere/**'
       - 'moviepilot/**'
       - 'chat2api/**'
       - 'loomyproxy/**'
@@ -80,6 +81,14 @@ jobs:
           # 本工作流的 build_fpk.sh 产出无签名包，不能覆盖已签名包与下载链接，故跳过。
           if [[ "$APP" == "traefik" ]]; then
             echo "::notice::traefik 已改用开发者证书签名包单独发布，本工作流跳过"
+            continue
+          fi
+
+          # agents-anywhere 由独立工作流 .github/workflows/build-agents-anywhere.yml
+          # 在 CI 中构建原生产物并 fnpack 签名发布到 Release；仓库不提交 fpk 与构建产物，
+          # 本工作流的无签名重建会得到残包并覆盖 Release 资产，故跳过。
+          if [[ "$APP" == "agents-anywhere" ]]; then
+            echo "::notice::agents-anywhere 由 build-agents-anywhere.yml 构建发布，本工作流跳过"
             continue
           fi
 

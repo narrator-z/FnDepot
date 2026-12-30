@@ -27,8 +27,9 @@
 | **Traefik 网关** | `traefik/` | 1.0.0 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
+| **Agents Anywhere** | `agents-anywhere/` | 1.0.0 | 跨设备开源 Agent 工作台（v3.0.1 自托管）：飞牛原生进程（无 Docker），内置 Node 反向代理，复用 Node.js v22 / Python 3.12 / Redis 应用 | ✅ 可用 |
 
-三个应用均为 `install_type = 系统空间`（安装到系统空间，数据目录独立保存）。
+四个应用均为 `install_type = 系统空间`（安装到系统空间，数据目录独立保存）。
 
 ---
 
@@ -56,7 +57,7 @@ https://github.com/narrator-z/FnDepot
 
 **第 3 步：同步并安装**
 
-保存后等待客户端同步（约 1 分钟）。同步完成后，即可在商店里看到本源的三个应用并正常安装、升级。
+保存后等待客户端同步（约 1 分钟）。同步完成后，即可在商店里看到本源的四个应用并正常安装、升级。
 
 客户端会读取 `fnpack.json`，按其中的 `version` / `size` / `download_url` 展示与下载对应 fpk。
 
@@ -88,7 +89,8 @@ appcenter-cli manual-install enable
 
 - **Docker 依赖**：Traefik 与 MoviePilot 为 Docker 应用（`isdocker = true`）。首次安装需拉取镜像，若拉取失败，请在飞牛的 Docker 配置中设置镜像加速源。
 - **Chat2API 依赖 Node.js v22**：`manifest` 中声明 `install_dep_apps = nodejs_v22`，安装时会自动拉取飞牛官方「Node.js v22」运行时；若安装后无法启动，请先在应用中心确认该依赖已就绪。
-- **安装向导**：三个应用都会在安装时弹出向导（端口、账号密码、目录等），请按提示填写；这些值写入配置后可在应用「设置」中随时修改。
+- **Agents Anywhere 依赖飞牛应用**：`install_dep_apps = redis:nodejs_v22:python312`，安装时自动准备飞牛官方 Node.js v22、Python 3.12、Redis 应用；PostgreSQL 17 与 MeshCall 路由随包原生运行（非 Docker），不依赖系统自带 PostgreSQL；反向代理为内置 Node 脚本，不含 Caddy / FRP / MinIO。
+- **安装向导**：四个应用都会在安装时弹出向导（端口、账号密码、目录等），请按提示填写；这些值写入配置后可在应用「设置」中随时修改。
 
 ---
 
@@ -134,6 +136,21 @@ appcenter-cli manual-install enable
 - 外部客户端（Cline / Cherry Studio / NextChat 等）填 API 地址 `http://<飞牛地址>:26800/v1`，API Key 填安装向导中设置的**访问密钥**（留空表示不鉴权）。
 - 若从旧版（1.3.4 及更早）升级：管理界面端口由 `8081` 改为统一网关，API 端口由 `8080` 改为 `26800`，外部客户端需同步改地址。
 - 集成 / 二次开发文档见 [`chat2api/INTEGRATION_GUIDE.md`](chat2api/INTEGRATION_GUIDE.md)（方案设计文档，部分细节已过时，文件开头有「与已落地实现的差异」对照表）。
+
+### Agents Anywhere
+
+| 项目 | 值 |
+|------|-----|
+| 管理台 | 飞牛统一网关 `/app/agents-anywhere`（Unix Socket，仅管理员；状态/日志/初始化口令/CA 下载/重启） |
+| 对外服务 | `https://<飞牛地址>:18443`（单端口承载 Web 工作台、控制面 API、Mesh WebSocket） |
+| 依赖 | 飞牛应用中心 `nodejs_v22`、`python312`、`redis`；随包原生 PostgreSQL 17、meshcall-router；内置 Node 反向代理 |
+| 类型 | 非 Docker（`isdocker = false`），包用户运行 |
+| 数据 | 应用数据目录 `pgdata/`、`caddy/`、`backup/` 等，升级保留；升级前自动 pg_dump |
+| 平台 | 当前签名包 x86（x86_64）；`build/build.sh arm64` 支持交叉构建 |
+
+- 安装向导填写对外端口、TLS 模式（自签 / 自有证书 / HTTP）、首次初始化口令、可选的 Connector 工作节点；不含云盘对象存储（S3/MinIO）、FRP 端口预览与离线推送。
+- 首次使用：打开统一网关管理台拿到工作台地址与初始化口令 → 浏览器打开工作台 → 用口令创建首位管理员 → 桌面/手机客户端「自定义服务器」填工作台地址。
+- 完整架构、飞牛应用映射、构建命令、已验证项与已知限制见 [`agents-anywhere/README.md`](agents-anywhere/README.md)。
 
 ---
 
@@ -213,6 +230,7 @@ bash scripts/build_fpk.sh chat2api chat2api all
 |--------|------|------|
 | `publish.yml` | 推送到 `main` 且 `fnpack.json` 中某应用 `version` 变化（或手动 `workflow_dispatch`） | 从源码重建 fpk、更新 `size` / `download_url`、提交回仓库（`[skip ci]`）、为该版本创建 GitHub Release 并附 fpk |
 | `build-chat2api.yml` | 推送 `chat2api/**` 或手动 | 在 `node:22-bookworm-slim` 容器内构建 Chat2API 核心产物并上传 Artifact；手动勾选 `pack_fpk` 时同时打包 fpk |
+| `build-agents-anywhere.yml` | 推送 `agents-anywhere/**` 或手动 | 在 Ubuntu 22.04 上执行 `build/build.sh` 构建原生产物、用开发者证书 `fnpack` 签名打包、上传 Release 并回填 `fnpack.json`；fpk 不入库 |
 | `auto-update-chat2api.yml` | 每天定时（UTC 06:00）或手动 | 检查上游 `Chat2API-WXS` 新 tag → 构建 → 验证产物 → 打包 → 发 Release → bump 版本 → 提交 |
 
 要点：
