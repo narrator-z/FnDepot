@@ -447,6 +447,10 @@ function onRequest(req, res) {
         let raw = Buffer.concat(chunks);
         if (isRouterToken) raw = rewriteRouterToken(raw, req);
         const patched = inject ? injectBootstrap(raw, proxyRes.headers) : { body: raw, headers: proxyRes.headers };
+        if (isRouterToken) {
+          delete patched.headers["content-length"];
+          delete patched.headers["transfer-encoding"];
+        }
         res.writeHead(proxyRes.statusCode || 502, applyCors(req, patched.headers));
         res.end(patched.body);
       });
