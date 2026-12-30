@@ -17,7 +17,7 @@
     $('publicUrl').textContent = s.public_url || '—';
     $('publicUrl').href = s.public_url || '#';
     $('apiUrl').textContent = s.api_url || '—';
-    var extras = (s.allowed_origins || []).filter(function (o) { return o !== s.canonical_origin; });
+    var extras = (s.sync_peers || []).filter(function (o) { return o !== s.canonical_origin; });
     var originsRow = $('originsRow');
     if (extras.length) {
       originsRow.style.display = '';

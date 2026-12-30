@@ -26,17 +26,17 @@ from urllib.parse import quote, urlparse
 APP_NAME = "agents-anywhere"
 PREFIX = "/app/agents-anywhere"
 DEFAULT_PORT = 18443
-WEB_PORT = 23000
-CONTROL_PORT = 28787
-ROUTER_PORT = 28765
-PG_PORT = 25432
+WEB_PORT = int(os.environ.get("AA_WEB_PORT") or 23000)
+CONTROL_PORT = int(os.environ.get("AA_CONTROL_PORT") or 28787)
+ROUTER_PORT = int(os.environ.get("AA_ROUTER_PORT") or 28765)
+PG_PORT = int(os.environ.get("AA_PG_PORT") or 25432)
 DEFAULT_REDIS = "redis://127.0.0.1:6379/3"
 
 WIZARD_KEYS = (
     "wizard_port",
-    "wizard_extra_ports",
     "wizard_public_url",
     "wizard_extra_origins",
+    "wizard_allowed_origins",
     "wizard_tls_mode",
     "wizard_cert_file",
     "wizard_key_file",
@@ -184,54 +184,41 @@ def normalize_origin(url: str, scheme: str) -> str:
     return parsed.scheme + "://" + host + ("" if port == default else ":" + str(port))
 
 
-def parse_ports(state: dict, primary: int, warnings: list[str]) -> list[int]:
-    ports = [primary]
-    raw = str(state.get("wizard_extra_ports") or "").strip()
-    for part in raw.replace("\n", ",").replace(" ", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            value = int(part)
-            if not (2 <= value <= 65535):
-                raise ValueError
-        except ValueError:
-            warnings.append("额外监听端口 %r 不合法，已忽略" % part)
-            continue
-        if value not in ports:
-            ports.append(value)
-    return ports[:8]
-
-
-def build_allowed_origins(
-    canonical: str, ports: list[int], state: dict, scheme: str, warnings: list[str]
-) -> list[str]:
-    """同一实例的多个入口（不同端口 / 不同域名 / 局域网 IP）共享 CORS 白名单。
-
-    上游 AA_CONTROL_CORS_ORIGINS 原生支持逗号分隔列表；显式枚举，不使用通配符 '*'
-    （上游在 allow_credentials=True 下拒绝 '*'）。
-    """
-    origins: list[str] = [normalize_origin(canonical, scheme)]
-    hosts = [detect_ip(), "localhost", "127.0.0.1"]
-    for port in ports:
-        for host in hosts:
-            o = scheme + "://" + (("[" + host + "]") if ":" in host else host)
-            if port != (443 if scheme == "https" else 80):
-                o += ":" + str(port)
-            o = normalize_origin(o, scheme)
-            if o and o not in origins:
-                origins.append(o)
-    raw = str(state.get("wizard_extra_origins") or "").strip()
-    for part in raw.replace("\n", ",").replace(" ", ",").split(","):
+def parse_origin_list(raw: str, scheme: str, warnings: list[str], label: str) -> list[str]:
+    out: list[str] = []
+    for part in str(raw or "").replace("\n", ",").replace(" ", ",").split(","):
         part = part.strip()
         if not part:
             continue
         o = normalize_origin(part, scheme)
         if not o:
-            warnings.append("额外入口地址 %r 不合法，已忽略" % part)
-        elif o not in origins:
-            origins.append(o)
-    return origins
+            warnings.append("%s %r 不合法，已忽略" % (label, part))
+        elif o not in out:
+            out.append(o)
+    return out
+
+
+def build_sync_peers(canonical: str, state: dict, scheme: str, warnings: list[str]) -> list[str]:
+    """已知同步对端入口（可选）；动态域名/端口由前端 pull-from-canonical 自动覆盖，无需枚举。"""
+    peers = [canonical] if canonical else []
+    for o in parse_origin_list(state.get("wizard_extra_origins", ""), scheme, warnings, "额外同步入口"):
+        if o not in peers:
+            peers.append(o)
+    return peers
+
+
+def build_origin_patterns(state: dict, warnings: list[str]) -> list[str]:
+    """动态跨域允许模式，如 https://*.example.com:*；为空表示信任到达本代理端口的任意来源。"""
+    patterns: list[str] = []
+    for part in str(state.get("wizard_allowed_origins") or "").replace("\n", ",").replace(" ", ",").split(","):
+        part = part.strip().rstrip("/")
+        if not part:
+            continue
+        if part.startswith("http://") or part.startswith("https://"):
+            patterns.append(part)
+        else:
+            warnings.append("允许来源 %r 需以 http:// 或 https:// 开头，已忽略" % part)
+    return patterns
 
 
 def resolve_tls(state: dict, warnings: list[str]) -> tuple[str, str, str]:
@@ -284,11 +271,10 @@ def generate(mode: str) -> dict:
     tls_mode, custom_cert, custom_key = resolve_tls(state, warnings)
     public_url, url_warnings = normalize_public_url(state, port, tls_mode)
     warnings += url_warnings
-    canonical_origin = normalize_origin(public_url, "http" if tls_mode == "http" else "https")
-    ports = parse_ports(state, port, warnings)
-    allowed_origins = build_allowed_origins(
-        canonical_origin, ports, state, "http" if tls_mode == "http" else "https", warnings
-    )
+    scheme = "http" if tls_mode == "http" else "https"
+    canonical_origin = normalize_origin(public_url, scheme)
+    sync_peers = build_sync_peers(canonical_origin, state, scheme, warnings)
+    origin_patterns = build_origin_patterns(state, warnings)
     connector_enabled = is_true(state.get("wizard_connector_enable"))
     redis_url = str(state.get("wizard_redis_url") or DEFAULT_REDIS).strip() or DEFAULT_REDIS
     if not redis_url.startswith(("redis://", "rediss://")):
@@ -325,9 +311,9 @@ def generate(mode: str) -> dict:
         "app_name": APP_NAME,
         "prefix": PREFIX,
         "port": port,
-        "ports": ports,
         "canonical_origin": canonical_origin,
-        "allowed_origins": allowed_origins,
+        "sync_peers": sync_peers,
+        "origin_patterns": origin_patterns,
         "public_url": public_url,
         "tls_mode": tls_mode,
         "tls_cert_file": cert_file,
@@ -351,9 +337,9 @@ def generate(mode: str) -> dict:
 
     proxy_config = {
         "port": port,
-        "ports": ports,
         "canonicalOrigin": canonical_origin,
-        "allowedOrigins": allowed_origins,
+        "peerOrigins": sync_peers,
+        "originPatterns": origin_patterns,
         "tlsMode": tls_mode,
         "certFile": cert_file,
         "keyFile": key_file,
@@ -377,7 +363,7 @@ def generate(mode: str) -> dict:
         "AA_CONTROL_REGISTRATION_OPEN": "false",
         "AA_CONTROL_PUBLIC_ORIGIN": public_url + "/api/control",
         "AA_CONTROL_WEB_ORIGIN": public_url,
-        "AA_CONTROL_CORS_ORIGINS": ",".join(allowed_origins),
+        "AA_CONTROL_CORS_ORIGINS": ",".join(sync_peers),
         "AA_CONTROL_ROUTER_URL": "ws://127.0.0.1:" + str(ROUTER_PORT),
         "AA_CONTROL_ROUTER_PUBLIC_URL": ws_public,
         "AA_CONTROL_ROUTER_USERNAME": "control",

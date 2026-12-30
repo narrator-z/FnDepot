@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Agents Anywhere 轻量反向代理（仅 Node 内置模块，无第三方依赖）
-// 1) 按路径分发到 web / control / router，支持多端口监听；
-// 2) 跨 origin 会话同步：同一实例的多个入口共享同一登录态与浏览器客户端身份（配对统一），
-//    地址栏保持用户访问的原始 origin，不做 302 跳转。
+// 1) 单端口监听，按路径分发 web / control / router；
+// 2) 动态域名 + 动态端口 + 跨域：由前置反代传入的 Host / X-Forwarded-Host / Origin 决定入口，
+//    无需枚举端口或域名；CORS 预检与响应头在代理层按策略动态放行；
+// 3) 跨 origin 会话与客户端身份同步：登录态与 client_identity 在权威地址与各访问入口间共享，
+//    地址栏不跳转；首次访问任意域名+端口可从权威地址拉取会话。
 import http from "node:http";
 import https from "node:https";
 import net from "node:net";
@@ -12,12 +14,17 @@ import path from "node:path";
 
 const etcDir = process.env.TRIM_PKGETC || path.join(import.meta.dirname, "..", "etc");
 const cfg = JSON.parse(fs.readFileSync(path.join(etcDir, "proxy.json"), "utf8"));
-const allowedOrigins = new Set(Array.isArray(cfg.allowedOrigins) ? cfg.allowedOrigins : []);
+const peerOrigins = new Set(Array.isArray(cfg.peerOrigins) ? cfg.peerOrigins : []);
+const originPatterns = (Array.isArray(cfg.originPatterns) ? cfg.originPatterns : []).map((p) => {
+  const escaped = p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*");
+  return new RegExp("^" + escaped + "$", "i");
+});
 const tickets = new Map(); // one-time, <=30s, in-memory only
 const TICKET_TTL_MS = 30_000;
 const SYNC_CONFIG_PATH = "/__aa/sync/config";
 const SYNC_TICKET_PATH = "/__aa/sync/ticket";
 const SYNC_EXCHANGE_PATH = "/__aa/sync/exchange";
+const SYNC_PULL_PATH = "/__aa/sync/pull";
 
 function pruneTickets() {
   const now = Date.now();
@@ -50,6 +57,12 @@ function requestOrigin(req) {
   return originOfHost(host, proto);
 }
 
+function originAllowed(origin) {
+  if (!/^https?:\/\//i.test(origin)) return false;
+  if (!originPatterns.length) return true; // 默认信任到达本代理端口的任意入口（域名+动态端口）
+  return originPatterns.some((re) => re.test(origin));
+}
+
 function readBody(req, maxBytes = 64 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -64,15 +77,15 @@ function readBody(req, maxBytes = 64 * 1024) {
   });
 }
 
-function sendJson(res, status, obj, extra = {}) {
+function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
-  res.writeHead(status, Object.assign({
+  res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
     "Cache-Control": "no-store",
     "Referrer-Policy": "no-referrer",
     "X-Content-Type-Options": "nosniff",
-  }, extra));
+  });
   res.end(body);
 }
 
@@ -81,10 +94,21 @@ function sendText(res, status, text) {
   res.end(text);
 }
 
-function controlGet(path, token) {
+function applyCors(req, headers) {
+  const origin = String(req.headers.origin || "").trim();
+  const out = Object.assign({}, headers);
+  for (const k of Object.keys(out)) if (k.toLowerCase().startsWith("access-control-")) delete out[k];
+  if (!origin || !originAllowed(origin)) return out;
+  out["access-control-allow-origin"] = origin;
+  out["access-control-allow-credentials"] = "true";
+  out["vary"] = "Origin";
+  return out;
+}
+
+function controlGet(reqPath, token) {
   return new Promise((resolve) => {
     const r = http.request(
-      { host: "127.0.0.1", port: cfg.controlPort, method: "GET", path,
+      { host: "127.0.0.1", port: cfg.controlPort, method: "GET", path: reqPath,
         headers: token ? { Authorization: "Bearer " + token } : {} },
       (up) => {
         let body = "";
@@ -106,97 +130,116 @@ function safeJsonScript(value) {
   return JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
 }
 
-// 在所有入口的页面里注入同步脚本：读取本 origin 的会话与客户端身份，
-// 向其它允许入口签发一次性 ticket 并静默写入其 IndexedDB。
+const IDB_OPEN = String.raw`function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}`;
+
+// 在任意入口页面注入：本地有会话则向对端广播；本地无会话则从权威地址拉取（覆盖动态域名+动态端口首次访问）
 const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
 (async function () {
-  function cfg() { return fetch('/__aa/sync/config', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
-  function openDb() {
-    return new Promise(function (res, rej) {
-      var q = indexedDB.open('aa-v3-vault', 2);
-      q.onupgradeneeded = function () {
-        var stores = ['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];
-        for (var i = 0; i < stores.length; i++) if (!q.result.objectStoreNames.contains(stores[i])) q.result.createObjectStore(stores[i]);
-      };
-      q.onsuccess = function () { res(q.result); };
-      q.onerror = function () { rej(q.error); };
-    });
+  function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}
+  async function cfg() { return fetch('/__aa/sync/config', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
+  async function localSession() {
+    var db = await openDb();
+    var active = await get(db, 'meta', 'active_account_id');
+    var session = active ? await get(db, 'account_sessions', active) : null;
+    return { db: db, active: active, session: session, identity: await get(db, 'meta', 'client_identity') };
   }
-  function get(db, store, key) {
-    return new Promise(function (res, rej) {
-      var r = db.transaction(store, 'readonly').objectStore(store).get(key);
-      r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
+  async function pushTo(origin, session, identity) {
+    var resp = await fetch('/__aa/sync/ticket', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.accessToken },
+      body: JSON.stringify({ refreshToken: session.refreshToken || null, expiresAt: session.expiresAt || 0,
+        authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null, clientIdentity: identity || null })
     });
+    if (!resp.ok) return;
+    var ticket = await resp.text();
+    var frame = document.createElement('iframe'); frame.style.display = 'none';
+    frame.src = origin + '/__aa/sync/exchange?ticket=' + encodeURIComponent(ticket);
+    document.body.appendChild(frame); setTimeout(function () { frame.remove(); }, 6000);
   }
-  async function broadcast() {
+  async function pullFromCanonical(canonical) {
+    if (!canonical || canonical === location.origin) return;
+    var frame = document.createElement('iframe'); frame.style.display = 'none';
+    frame.src = canonical + '/__aa/sync/pull?return=' + encodeURIComponent(location.origin);
+    document.body.appendChild(frame);
+    var done = false;
+    function onMsg(e) {
+      if (e.origin !== canonical || done || !e.data || e.data.type !== 'aa-sync-ticket' || !e.data.ticket) return;
+      if (e.data.returnOrigin && e.data.returnOrigin !== location.origin) return;
+      done = true; window.removeEventListener('message', onMsg); frame.remove();
+      var ex = document.createElement('iframe'); ex.style.display = 'none';
+      ex.src = '/__aa/sync/exchange?ticket=' + encodeURIComponent(e.data.ticket);
+      document.body.appendChild(ex); setTimeout(function () { ex.remove(); }, 6000);
+    }
+    window.addEventListener('message', onMsg);
+    setTimeout(function () { if (!done) { window.removeEventListener('message', onMsg); frame.remove(); } }, 8000);
+  }
+  async function run() {
     try {
       var c = await cfg();
-      if (!c.sync || !c.allowedOrigins || c.allowedOrigins.length < 2) return;
+      var local = await localSession();
+      var canonical = c.canonicalOrigin;
+      if (local.session && local.session.accessToken) {
+        var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + local.session.accessToken }, cache: 'no-store' });
+        if (me.status === 401 || me.status === 403) {
+          var tx = local.db.transaction(['account_sessions', 'meta'], 'readwrite');
+          tx.objectStore('account_sessions').delete(local.active);
+          tx.objectStore('meta').delete('active_account_id');
+          return;
+        }
+        if (!me.ok) return;
+        var stamp = (local.session.loginEpoch || '') + ':' + String(local.session.accessToken).slice(0, 12);
+        var peers = (c.peerOrigins || []).concat(canonical ? [canonical] : []);
+        for (var i = 0; i < peers.length; i++) {
+          var origin = peers[i];
+          if (!origin || origin === location.origin) continue;
+          var flag = 'aa.sync.sent.' + btoa(origin).replace(/[^a-zA-Z0-9]/g, '');
+          try { var last = localStorage.getItem(flag);
+            if (last && last.indexOf(stamp) === 0 && Date.now() - Number(last.split('|')[1]) < 60000) continue;
+          } catch (e) {}
+          try { await pushTo(origin, local.session, local.identity);
+            localStorage.setItem(flag, stamp + '|' + Date.now()); } catch (e) {}
+        }
+      } else {
+        await pullFromCanonical(canonical);
+      }
+    } catch (e) {}
+  }
+  setTimeout(run, 1200);
+  setTimeout(run, 4500);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) run(); });
+})();
+</script>`;
+
+// 权威地址上的拉取页：读取本地 IndexedDB 会话并签发 ticket，通过 postMessage 回传给父页面
+function pullHtml(canonical, returnOrigin) {
+  const script = IDB_OPEN + String.raw`(async function () {
+    var ret = RETURN_PLACEHOLDER;
+    try {
       var db = await openDb();
       var active = await get(db, 'meta', 'active_account_id');
       var session = active ? await get(db, 'account_sessions', active) : null;
       if (!session || !session.accessToken) return;
       var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + session.accessToken }, cache: 'no-store' });
-      if (me.status === 401 || me.status === 403) {
-        var tx = db.transaction(['account_sessions', 'meta'], 'readwrite');
-        tx.objectStore('account_sessions').delete(active);
-        tx.objectStore('meta').delete('active_account_id');
-        return;
-      }
       if (!me.ok) return;
       var identity = await get(db, 'meta', 'client_identity');
-      var stamp = (session.loginEpoch || '') + ':' + String(session.accessToken).slice(0, 12);
-      for (var i = 0; i < c.allowedOrigins.length; i++) {
-        var origin = c.allowedOrigins[i];
-        if (origin === location.origin) continue;
-        var flag = 'aa.sync.sent.' + btoa(origin).replace(/[^a-zA-Z0-9]/g, '');
-        try {
-          var last = localStorage.getItem(flag);
-          if (last && last.indexOf(stamp) === 0 && Date.now() - Number(last.split('|')[1]) < 60000) continue;
-        } catch (e) {}
-        var resp = await fetch('/__aa/sync/ticket', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.accessToken },
-          body: JSON.stringify({ refreshToken: session.refreshToken || null, expiresAt: session.expiresAt || 0,
-            authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null, clientIdentity: identity || null })
-        });
-        if (!resp.ok) continue;
-        var ticket = await resp.text();
-        try { localStorage.setItem(flag, stamp + '|' + Date.now()); } catch (e) {}
-        var frame = document.createElement('iframe');
-        frame.style.display = 'none';
-        frame.src = origin + '/__aa/sync/exchange?ticket=' + encodeURIComponent(ticket);
-        document.body.appendChild(frame);
-        setTimeout(function () { frame.remove(); }, 6000);
-      }
+      var resp = await fetch('/__aa/sync/ticket', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.accessToken },
+        body: JSON.stringify({ refreshToken: session.refreshToken || null, expiresAt: session.expiresAt || 0,
+          authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null, clientIdentity: identity || null })
+      });
+      if (!resp.ok) return;
+      var ticket = await resp.text();
+      if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'aa-sync-ticket', ticket: ticket, returnOrigin: ret }, ret);
     } catch (e) {}
-  }
-  setTimeout(broadcast, 1200);
-  setTimeout(broadcast, 4000);
-  document.addEventListener('visibilitychange', function () { if (!document.hidden) broadcast(); });
-})();
-</script>`;
+  })();`.replace("RETURN_PLACEHOLDER", safeJsonScript(returnOrigin));
+  return '<!doctype html><meta charset="utf-8"><title>Agents Anywhere pull</title>' +
+    '<meta name="referrer" content="no-referrer"><script>' + script + '</script>';
+}
 
 function exchangeHtml(payload) {
-  // 目标 origin 上写入与上游相同的 IndexedDB（aa-v3-vault），保持同一 loginEpoch 与 clientIdentity。
-  const script = String.raw`(async function () {
+  const script = IDB_OPEN + String.raw`(async function () {
     var data = JSON_SCRIPT_PLACEHOLDER;
-    function openDb() {
-      return new Promise(function (res, rej) {
-        var q = indexedDB.open('aa-v3-vault', 2);
-        q.onupgradeneeded = function () {
-          var stores = ['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];
-          for (var i = 0; i < stores.length; i++) if (!q.result.objectStoreNames.contains(stores[i])) q.result.createObjectStore(stores[i]);
-        };
-        q.onsuccess = function () { res(q.result); }; q.onerror = function () { rej(q.error); };
-      });
-    }
-    function put(db, store, key, value) {
-      return new Promise(function (res, rej) {
-        var tx = db.transaction(store, 'readwrite'); tx.objectStore(store).put(value, key);
-        tx.oncomplete = function () { res(); }; tx.onerror = function () { rej(tx.error); };
-      });
-    }
     try {
       var db = await openDb();
       var origin = location.origin;
@@ -221,17 +264,22 @@ async function handleSyncApi(req, res, parsed) {
   const pathname = parsed.pathname;
   const origin = requestOrigin(req);
   if (pathname === SYNC_CONFIG_PATH) {
-    sendJson(res, 200, { sync: true, canonicalOrigin: cfg.canonicalOrigin, allowedOrigins: Array.from(allowedOrigins) });
+    sendJson(res, 200, {
+      sync: true,
+      canonicalOrigin: cfg.canonicalOrigin,
+      peerOrigins: Array.from(peerOrigins),
+      originPatterns: originPatterns.length,
+    });
     return true;
   }
-  if (pathname === SYNC_TICKET_PATH && req.method === "POST") {
-    if (!allowedOrigins.has(origin)) { sendText(res, 403, "Forbidden origin"); return true; }
+  if (pathname === SYNC_TICKET_PATH && req.method === 'POST') {
+    if (!originAllowed(origin)) { sendText(res, 403, 'Forbidden origin'); return true; }
     const token = String(req.headers.authorization || "").replace(/^Bearer\s+/i, "").trim();
     if (!token) { sendText(res, 401, "Unauthorized"); return true; }
     const me = await controlGet("/auth/me", token);
     if (me.status !== 200 || !me.json || !me.json.id) { sendText(res, 401, "Unauthorized"); return true; }
     let body = {};
-    try { body = JSON.parse(await readBody(req)); } catch { sendText(res, 400, "Bad Request"); return true; }
+    try { body = JSON.parse(await readBody(req)); } catch { sendText(res, 400, 'Bad Request'); return true; }
     pruneTickets();
     if (tickets.size > 256) tickets.clear();
     const ticket = crypto.randomBytes(24).toString("base64url");
@@ -250,8 +298,8 @@ async function handleSyncApi(req, res, parsed) {
     sendText(res, 200, ticket);
     return true;
   }
-  if (pathname === SYNC_EXCHANGE_PATH && req.method === "GET") {
-    if (!allowedOrigins.has(origin)) { sendText(res, 403, "Forbidden origin"); return true; }
+  if (pathname === SYNC_EXCHANGE_PATH && req.method === 'GET') {
+    if (!originAllowed(origin)) { sendText(res, 403, 'Forbidden origin'); return true; }
     const ticket = parsed.searchParams.get("ticket") || "";
     pruneTickets();
     const entry = tickets.get(ticket);
@@ -265,6 +313,21 @@ async function handleSyncApi(req, res, parsed) {
       "Referrer-Policy": "no-referrer",
       "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'",
       "X-Content-Type-Options": "nosniff",
+    });
+    res.end(html);
+    return true;
+  }
+  if (pathname === SYNC_PULL_PATH && req.method === 'GET') {
+    if (!originAllowed(origin)) { sendText(res, 403, 'Forbidden origin'); return true; }
+    const target = parsed.searchParams.get("return") || "";
+    if (!originAllowed(target) && target !== origin) { sendText(res, 403, 'Forbidden return origin'); return true; }
+    const html = pullHtml(cfg.canonicalOrigin, target);
+    res.writeHead(200, {
+      "Content-Type": "text/html; charset=utf-8",
+      "Content-Length": Buffer.byteLength(html),
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'",
     });
     res.end(html);
     return true;
@@ -314,8 +377,23 @@ function onRequest(req, res) {
   try { parsed = new URL(req.url, "http://localhost"); }
   catch { sendText(res, 400, "Bad Request"); return; }
 
+  const reqOrigin = String(req.headers.origin || "").trim();
+  if (reqOrigin && !originAllowed(reqOrigin)) { sendText(res, 403, 'Forbidden origin'); return; }
+  if (req.method === 'OPTIONS' && reqOrigin) {
+    const h = {
+      "access-control-allow-origin": reqOrigin,
+      "access-control-allow-credentials": "true",
+      "access-control-allow-methods": "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS",
+      "access-control-allow-headers": String(req.headers["access-control-request-headers"] || "*"),
+      "access-control-max-age": "86400",
+      "vary": "Origin",
+      "content-length": "0",
+    };
+    res.writeHead(204, h); res.end(); return;
+  }
+
   if (parsed.pathname.startsWith("/__aa/sync/")) {
-    handleSyncApi(req, res, parsed).catch(() => { if (!res.headersSent) sendText(res, 500, "Sync error"); else res.end(); });
+    handleSyncApi(req, res, parsed).catch(() => { if (!res.headersSent) sendText(res, 500, 'Sync error'); else res.end(); });
     return;
   }
   const target = route(req.url);
@@ -331,7 +409,7 @@ function onRequest(req, res) {
     { host: "127.0.0.1", port: target.port, method: req.method, path: target.path, headers },
     (proxyRes) => {
       if (!inject) {
-        res.writeHead(proxyRes.statusCode || 502, proxyRes.headers);
+        res.writeHead(proxyRes.statusCode || 502, applyCors(req, proxyRes.headers));
         const ctype = String(proxyRes.headers["content-type"] || "");
         if (ctype.includes("text/event-stream")) { res.flushHeaders?.(); req.socket?.setNoDelay(true); }
         proxyRes.pipe(res);
@@ -342,7 +420,7 @@ function onRequest(req, res) {
       proxyRes.on("end", () => {
         const raw = Buffer.concat(chunks);
         const patched = injectBootstrap(raw, proxyRes.headers);
-        res.writeHead(proxyRes.statusCode || 502, patched.headers);
+        res.writeHead(proxyRes.statusCode || 502, applyCors(req, patched.headers));
         res.end(patched.body);
       });
     },
@@ -368,7 +446,7 @@ function onUpgrade(req, socket, head) {
   const upstream = net.connect(target.port, "127.0.0.1", () => {
     const lines = [req.method + " " + target.path + " HTTP/1.1"];
     for (let i = 0; i < req.rawHeaders.length; i += 2) {
-      lines.push(req.rawHeaders[i] + ": " + req.rawHeaders[i + 1]);
+      lines.push(req.rawHeaders[i] + ': ' + req.rawHeaders[i + 1]);
     }
     upstream.write(lines.join("\r\n") + "\r\n\r\n");
     if (head && head.length) upstream.write(head);
@@ -381,23 +459,13 @@ function onUpgrade(req, socket, head) {
 }
 
 const tlsOptions = cfg.tlsMode === "http" ? null : { cert: fs.readFileSync(cfg.certFile), key: fs.readFileSync(cfg.keyFile) };
-const servers = [];
-const ports = Array.isArray(cfg.ports) && cfg.ports.length ? cfg.ports : [cfg.port];
-for (const port of ports) {
-  const server = tlsOptions ? https.createServer(tlsOptions, onRequest) : http.createServer(onRequest);
-  server.on("upgrade", onUpgrade);
-  server.on("clientError", (_err, socket) => socket.destroy());
-  server.on("error", (err) => {
-    console.error("[proxy] listen error port=" + port + ": " + err.message);
-    process.exit(1);
-  });
-  server.listen(port, () => {
-    console.log("[proxy] listening " + cfg.tlsMode + " port=" + port + " canonical=" + cfg.canonicalOrigin + " origins=" + allowedOrigins.size);
-  });
-  servers.push(server);
-}
-process.on("SIGTERM", () => {
-  for (const s of servers) s.close();
-  setTimeout(() => process.exit(0), 1500).unref();
+const server = tlsOptions ? https.createServer(tlsOptions, onRequest) : http.createServer(onRequest);
+server.on("upgrade", onUpgrade);
+server.on("clientError", (_err, socket) => socket.destroy());
+server.on("error", (err) => { console.error("[proxy] listen error: " + err.message); process.exit(1); });
+server.listen(cfg.port, () => {
+  console.log("[proxy] listening " + cfg.tlsMode + " port=" + cfg.port + " canonical=" + cfg.canonicalOrigin +
+    " originPatterns=" + originPatterns.length);
 });
+process.on("SIGTERM", () => { server.close(); setTimeout(() => process.exit(0), 1500).unref(); });
 process.on("SIGINT", () => process.exit(0));

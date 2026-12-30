@@ -113,8 +113,8 @@ agents-anywhere/
 | --- | --- | --- |
 | `wizard_port` | `18443` | 对外服务端口（内置 Node 反向代理监听；manifest `service_port=${wizard_port}`） |
 | `wizard_public_url` | 空 | **唯一权威地址（canonical origin）**；留空自动用本机局域网 IP + 主端口，前置反代时填最终对外的 https 地址。客户端 / Connector 的设备配对身份以此为准 |
-| `wizard_extra_ports` | 空 | 额外监听端口（逗号分隔，最多 8 个），同设备「域名/IP + 不同端口」共用同一实例 |
-| `wizard_extra_origins` | 空 | 额外允许的入口域名/地址（逗号分隔），加入控制面 CORS 白名单，不使用通配符 |
+| `wizard_extra_origins` | 空 | 额外同步的对端入口（逗号分隔），用于主动推送；动态域名+动态端口首次访问会自动从权威地址拉取，无需枚举 |
+| `wizard_allowed_origins` | 空 | 允许跨域的来源模式（逗号分隔，如 `https://*.example.com:*`）；留空表示信任到达服务端口的任意域名+动态端口 |
 | `wizard_tls_mode` | `selfsigned` | `selfsigned`（openssl 生成 CA+服务器证书）/ `custom` / `http` |
 | `wizard_cert_file` / `wizard_key_file` | 空 | custom 模式的证书与私钥路径（包用户需可读，否则回退自签并告警） |
 | `wizard_setup_token` | 空 | 首次初始化口令；留空自动生成（可在管理台查看） |
@@ -123,13 +123,13 @@ agents-anywhere/
 
 ### 多入口访问与状态统一
 
-同一台飞牛设备通过**不同端口**（如 `https://nas.lan:18443` 与 `https://nas.lan:18444`）或**不同域名**（如 `https://aa.example.com` 与 `https://aa.lan`）访问时，全部指向同一个控制面 / PostgreSQL / Redis / Connector，会话、账号、审批与设备配对状态天然统一。为保证浏览器与客户端身份不分裂，本应用做三件事：
+本应用**只监听一个动态端口**（`wizard_port`，manifest `service_port=${wizard_port}`）。前置反向代理（飞牛 Traefik、Lucky 或 Nginx）把**任意域名 + 任意动态端口**转发到这一个端口即可，代理通过 `Host` / `X-Forwarded-Host` / `X-Forwarded-Proto` / `Origin` 识别真实入口，无需在应用里枚举端口或域名。核心状态统一由三件事保证：
 
 1. **跨 origin 会话与客户端身份同步（不跳转）**：浏览器 IndexedDB（`aa-v3-vault`）按 origin 隔离，`proxy.mjs` 在页面注入轻量同步脚本：在任一入口登录后签发 30 秒一次性 ticket（经控制面 `/auth/me` 校验 token、一次性消费），其它允许入口把同一 `accessToken` / `refreshToken` / `loginEpoch` 写入 `account_sessions`，并复制 `meta.client_identity`（clientId 与 X25519 密钥对）。**地址栏保持原域名/端口**，各入口共享登录态与浏览器客户端身份，配对统一；服务端登出后其它入口下次加载检测 401 并清除本地会话。
 2. **客户端设备身份**：`wizard_public_url` 是唯一权威地址。桌面端 / 手机端 / `anywhere-cli` 请始终填它 —— 上游 Connector 的 `device_id` 是按 `(server_url, user_id)` 生成的，换 server URL 会被识别为新设备。
-3. **多入口 API / WebSocket 白名单**：`proxy.json` 记录所有监听端口与允许的 origin，`config_gen.py` 自动生成 `AA_CONTROL_CORS_ORIGINS`（逗号分隔，显式枚举、不用 `*`），覆盖 canonical、本机 IP / localhost 的所有监听端口以及 `wizard_extra_origins`。这些入口的 API、SSE、MCP 与 `/mesh` WebSocket 直连同一控制面，不跳转；未知 origin 的同步接口与 CORS 预检均被拒绝。
+3. **动态跨域放行**：`proxy.mjs` 统一处理 CORS 预检与响应头；`wizard_allowed_origins` 留空时信任所有到达服务端口的来源（信任边界是 NAS 端口与前置反代），填写 `https://*.example.com:*` 这类模式时仅放行匹配来源；内部接口（`/api/control/internal/*`、`/internal/*`）始终 404。
 
-管理台会展示权威地址与允许的其它入口。不同域名的 DNS 可直接指向本机，也可由飞牛 Traefik / Lucky 等前置反代到本应用端口（此时把最终对外域名填进 `wizard_extra_origins`，并在反代层透传 `Host` / `X-Forwarded-Proto`，WebSocket 与 SSE 需关闭缓冲）。
+第 1 条的同步同时覆盖**动态域名+动态端口首次访问**：新入口加载时通过隐藏 iframe 从权威地址拉取会话，地址栏保持不变、无需重新登录。前置反代需透传 `Host` / `X-Forwarded-Host` / `X-Forwarded-Proto` / `Origin`，WebSocket（`/mesh`）与 SSE 关闭缓冲；TLS 终止在反代层时应用设置选 `http` 模式。
 
 ### 本机 Connector（可选）
 

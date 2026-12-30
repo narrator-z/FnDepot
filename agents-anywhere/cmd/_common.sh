@@ -3,7 +3,7 @@
 export PATH="/var/apps/python312/target/bin:/var/apps/nodejs_v22/target/bin:${PATH:-/usr/bin:/bin}"
 
 APP_DIR=""
-for cand in "/var/apps/agents-anywhere" "${TRIM_APPDEST:-}" "/usr/local/apps/@appcenter/agents-anywhere"; do
+for cand in "${TRIM_APPDEST:-}" "/var/apps/agents-anywhere" "/usr/local/apps/@appcenter/agents-anywhere"; do
     [ -n "$cand" ] && [ -d "$cand" ] && { APP_DIR="$cand"; break; }
 done
 [ -z "$APP_DIR" ] && APP_DIR="${TRIM_APPDEST:-/var/apps/agents-anywhere}"

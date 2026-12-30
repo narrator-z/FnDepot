@@ -75,27 +75,27 @@
       },
       {
         "type": "text",
-        "field": "wizard_extra_ports",
-        "label": "额外监听端口（可选，逗号分隔）",
+        "field": "wizard_extra_origins",
+        "label": "额外同步的对端入口（可选，逗号分隔）",
         "initValue": "",
-        "helpText": "同一实例额外监听的端口，例如 18444,18445。同一设备用「域名/IP + 不同端口」访问时都通向同一个控制面；浏览器页面会统一跳转到权威地址，客户端可通过白名单任意入口直连 API/WebSocket。",
+        "helpText": "已知会访问的其它完整地址（如 https://aa.example.com:8443），用于主动推送登录态；动态域名/动态端口首次访问会自动从权威地址拉取，无需在此枚举。",
         "rules": [
           {
-            "pattern": "^[0-9, ]*$",
-            "message": "仅填写数字端口，多个用英文逗号分隔"
+            "pattern": "^[a-zA-Z0-9._:\\-/ ,]*$",
+            "message": "填写 http(s)://域名[:端口]，多个用英文逗号分隔"
           }
         ]
       },
       {
         "type": "text",
-        "field": "wizard_extra_origins",
-        "label": "额外允许的入口域名（可选，逗号分隔）",
+        "field": "wizard_allowed_origins",
+        "label": "允许跨域的来源模式（可选，逗号分隔）",
         "initValue": "",
-        "helpText": "同一实例对外允许的其它 origin，例如 https://aa.example.com,https://aa.lan:18443。会加入控制面 CORS 白名单（不使用通配符）与跨 origin 同步范围；不同域名共享同一份登录态、会话与设备配对状态，地址栏不跳转。",
+        "helpText": "支持 * 通配，如 https://*.example.com:*。留空表示信任所有到达本应用服务端口的域名+动态端口（由前置反代/NAS 端口作为信任边界）；填写后仅匹配这些来源的跨域请求与会话同步会被放行。",
         "rules": [
           {
-            "pattern": "^[a-zA-Z0-9._:\\-/ ,]*$",
-            "message": "填写 http(s)://域名[:端口]，多个用英文逗号分隔"
+            "pattern": "^[a-zA-Z0-9._:\\-* ,/]*$",
+            "message": "填写 http(s)://域名模式，多个用英文逗号分隔"
           }
         ]
       }
