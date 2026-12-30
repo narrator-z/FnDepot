@@ -27,7 +27,7 @@
 | **Traefik 网关** | `traefik/` | 1.0.0 | 开发者证书签名正式版（注册包名 `narratorz-traefik.Application`）；统一网关管理界面、飞牛证书中心直挂、Docker 分组与标签发现、App Center 自定义 URL 映射、TCP 透传与 ACME | ✅ 可用 |
 | **MoviePilot** | `moviepilot/` | 3.1.3 | NAS 媒体库自动化管理（订阅、刮削、下载管理） | ✅ 可用 |
 | **Chat2API** | `chat2api/` | 1.6.10 | 统一管理多个 AI 服务商，对外提供 OpenAI 兼容 API | ✅ 可用 |
-| **Agents Anywhere** | `agents-anywhere/` | 1.0.0 | 跨设备开源 Agent 工作台（v3.0.1 自托管）：飞牛原生进程（无 Docker），内置 Node 反向代理，复用 Node.js v22 / Python 3.12 / Redis 应用 | ✅ 可用 |
+| **Agents Anywhere** | `agents-anywhere/` | 1.0.1 | 跨设备开源 Agent 工作台（v3.0.1 自托管）：飞牛原生进程（无 Docker），内置 Node 反向代理，复用 Node.js v22 / Python 3.12 / Redis 应用 | ✅ 可用 |
 
 四个应用均为 `install_type = 系统空间`（安装到系统空间，数据目录独立保存）。
 
