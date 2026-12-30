@@ -294,5 +294,34 @@ show("pageOverview"); globalThis.__bind.bindPage();
 byClass.copy && byClass.copy[0] && byClass.copy[0].onclick();
 ids["filterProxies"].value="web";
 ids["filterProxies"].oninput();
+// App Center / Docker：后端协议可选 https，并支持 insecureSkipVerify
+show("pageAppCenter"); globalThis.__bind.bindAppCenter();
+if(!ids["acScheme_1panel.Application"] || !ids["acInsecure_1panel.Application"]) { errs++; console.error("APP CENTER SCHEME CONTROLS MISSING"); }
+else {
+  ids["acSub_1panel.Application"].value="panel";
+  ids["acPort_1panel.Application"].value="18090";
+  ids["acScheme_1panel.Application"].value="https";
+  ids["acInsecure_1panel.Application"].checked=true;
+  document.querySelector('.acEnable[data-id="1panel.Application"]').checked=true;
+  const n=posts.length;
+  document.querySelector('.acSave[data-id="1panel.Application"]').onclick();
+  await new Promise(r=>setTimeout(r,60));
+  const p=posts[n] && posts[n].body.route;
+  if(!p || p.target!=="https://host.docker.internal:18090" || p.servers_transport!=="insecure-skip" || p.meta.scheme!=="https" || p.meta.insecure!==true) { errs++; console.error("APP CENTER HTTPS FAIL", JSON.stringify(p)); }
+}
+show("pageDocker"); await globalThis.__bind.bindDocker();
+if(!ids["dkScheme_other"] || !ids["dkInsecure_other"]) { errs++; console.error("DOCKER SCHEME CONTROLS MISSING"); }
+else {
+  ids["dkSub_other"].value="other";
+  document.querySelector('.dkPort[data-name="other"]').value="8080";
+  ids["dkScheme_other"].value="https";
+  ids["dkInsecure_other"].checked=true;
+  document.querySelector('.dkEnable[data-name="other"]').checked=true;
+  const n=posts.length;
+  document.querySelector('.dkSave[data-name="other"]').onclick();
+  await new Promise(r=>setTimeout(r,60));
+  const p=posts[n] && posts[n].body.route;
+  if(!p || p.target!=="https://other:80" || p.servers_transport!=="insecure-skip" || p.meta.scheme!=="https" || p.meta.insecure!==true) { errs++; console.error("DOCKER HTTPS FAIL", JSON.stringify(p)); }
+}
 console.log(errs?"FAIL "+errs:"ALL_UI_TESTS_PASSED");
 process.exit(errs?1:0);

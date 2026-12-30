@@ -345,6 +345,14 @@ def t_routes_and_mw():
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': {'name': 'bad name!', 'source': 'custom'}})[0] == 400
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': dict(route2, id='bad-target', target='ftp://x')})[0] == 400
     assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': dict(route2, id='bad-mid', name='badmid', middlewares=['not-exist-mw'])})[0] == 400
+    https_route = dict(route, id='cu-https1', name='https1', domains=['https1.example.com'],
+                       target='https://192.0.2.20:8443', servers_transport='insecure-skip')
+    c, d = req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': https_route})
+    assert_eq(c, 200, d)
+    rb_https = yaml.safe_load((ROOT / 'data/dynamic/zz-generated-routes.yml').read_text())
+    svc = rb_https['http']['services']['https1-svc']['loadBalancer']
+    assert svc['serversTransport'] == 'insecure-skip' and svc['servers'][0]['url'] == 'https://192.0.2.20:8443', svc
+    assert req('POST', '/app/narratorz-traefik-Application/api/routes', body={'route': dict(https_route, name='badtrans', servers_transport='evil')})[0] == 400
 
     c, d = req('POST', '/app/narratorz-traefik-Application/api/middlewares/delete', body={'name': 'my-hdr'})
     assert_eq(c, 200, d)

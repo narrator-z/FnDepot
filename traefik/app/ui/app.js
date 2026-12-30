@@ -50,6 +50,12 @@ async function api(path, method, body) {
 function val(id) { const e = document.getElementById(id); return e ? e.value.trim() : ""; }
 function chk(id) { const e = document.getElementById(id); return e ? e.checked : false; }
 function splitLines(s) { return String(s || "").split(/[\n,，]+/).map(x => x.trim()).filter(Boolean); }
+function withScheme(target, scheme) {
+  const s = String(target || "").trim();
+  if (!s) return "";
+  const i = s.indexOf("://");
+  return scheme + "://" + (i >= 0 ? s.slice(i + 3) : s);
+}
 function subHost(sub, base) {
   const s = String(sub || "").trim();
   if (!s) return base;
@@ -379,6 +385,8 @@ function pageAppCenter() {
       const portOk = /^\d{2,5}$/.test(String(a.port));
       const savedPort = (r.meta && r.meta.port) ? String(r.meta.port) : "";
       const shownPort = savedPort || (portOk ? a.port : "");
+      const scheme = (r.meta && r.meta.scheme) || (String(r.target || "").startsWith("https://") ? "https" : "http");
+      const insecure = r.servers_transport === "insecure-skip" || (r.meta && r.meta.insecure);
       return '<div class="item" data-filter="' + esc((a.title + " " + a.app_id + " " + a.app_dir + " " + a.port + " " + (a.container || "")).toLowerCase()) + '"><div class="item-head">' +
         '<span class="name">' + esc(a.title) + '</span>' +
         sourceTag("appcenter") + '<span class="badge">' + esc(a.allUsers ? "所有用户" : "仅管理员") + '</span>' +
@@ -389,8 +397,11 @@ function pageAppCenter() {
         '<button class="ghost sm acToggle" data-id="' + esc(a.app_id) + '">' + (r.enabled ? "展开编辑" : "启用子域名代理") + '</button></div>' +
         '<div class="item-body" style="display:none" data-acbody="' + esc(a.app_id) + '">' +
         '<div class="row">' + fld("acSub_" + a.app_id, "子域名", sub, "自动生成 " + subHost(sub, base)) +
-        fld("acPort_" + a.app_id, "主机访问端口", shownPort, "以最后保存的端口为准；留空时自动读取应用端口") + '</div>' +
+        fld("acPort_" + a.app_id, "主机访问端口", shownPort, "以最后保存的端口为准；留空时自动读取应用端口") +
+        '<div class="field"><label for="acScheme_' + esc(a.app_id) + '">后端协议</label><select id="acScheme_' + esc(a.app_id) + '">' +
+        ['http', 'https'].map(v => '<option value="' + v + '" ' + (scheme === v ? "selected" : "") + '>' + v + '</option>').join("") + '</select></div></div>' +
         midChips("ac", a.app_id, r.middlewares || [], r.no_default_headers) +
+        '<label class="check"><input type="checkbox" id="acInsecure_' + esc(a.app_id) + '" ' + (insecure ? "checked" : "") + '> 后端 HTTPS 自签证书（insecureSkipVerify）</label>' +
         '<div class="row"><label class="check"><input type="checkbox" class="acEnable" data-id="' + esc(a.app_id) + '" ' + (r.enabled ? "checked" : "") + '> 启用 Traefik 子域名代理</label>' +
         '<button class="sm acSave" data-id="' + esc(a.app_id) + '">保存</button></div>' +
         '<p class="sub">建议填入 App Center「自定义 URL」：' + linkOf(url) +
@@ -406,6 +417,7 @@ function pageDocker() {
     const r = c.proxy_route || {};
     const ports = c.ports || [];
     const sub = r.subdomain || c.name.toLowerCase().replace(/[^a-z0-9-]/g, "-");
+    const scheme = (r.meta && r.meta.scheme) || (String(r.target || "").startsWith("https://") ? "https" : "http");
     const ftext = (c.name + " " + c.image + " " + c.traefik_rule + " " + (c.compose_project || "") + " " + (c.label_routes || []).map(x => x.rule).join(" ")).toLowerCase();
     return '<div class="item" data-filter="' + esc(ftext) + '"><div class="item-head">' +
       '<span class="name">' + esc(c.name) + '</span>' + sourceTag("docker") +
@@ -424,7 +436,10 @@ function pageDocker() {
       (ports.length ? ports.map(p => '<option value="' + (p.public || p.private) + '" ' + (String((r.meta && r.meta.port) || "") === String(p.public || p.private) ? "selected" : "") + '>' + (p.public ? "宿主 " + p.public + " → " : "内部 ") + p.private + '</option>').join("") : '<option value="">无端口</option>') +
       '</select></div>' +
       fld("dkSub_" + c.name, "子域名", sub) +
+      '<div class="field"><label for="dkScheme_' + esc(c.name) + '">后端协议</label><select id="dkScheme_' + esc(c.name) + '">' +
+      ['http', 'https'].map(v => '<option value="' + v + '" ' + (scheme === v ? "selected" : "") + '>' + v + '</option>').join("") + '</select></div>' +
       '</div>' + midChips("dk", c.name, r.middlewares || [], r.no_default_headers) +
+      '<label class="check"><input type="checkbox" id="dkInsecure_' + esc(c.name) + '" ' + (r.servers_transport === "insecure-skip" || (r.meta && r.meta.insecure) ? "checked" : "") + '> 后端 HTTPS 自签证书（insecureSkipVerify）</label>' +
       '<div class="row"><label class="check"><input type="checkbox" class="dkEnable" data-name="' + esc(c.name) + '" ' + (r.enabled ? "checked" : "") + '> 启用反代</label>' +
       '<button class="sm dkSave" data-name="' + esc(c.name) + '">应用</button>' +
       (r.id ? '<button class="ghost sm delProxy" data-id="' + esc(r.id) + '">删除代理</button>' : '') + '</div>' +
@@ -673,14 +688,17 @@ async function bindAppCenter() {
     }
     const name = cleanName(sub);
     const mm = pickedRouteMids("ac", id);
+    const scheme = val("acScheme_" + id) === "https" ? "https" : "http";
+    const insecure = chk("acInsecure_" + id);
     const target = (a.recommended_target && String(a.port) === String(port))
-      ? a.recommended_target : "http://host.docker.internal:" + port;
+      ? withScheme(a.recommended_target, scheme) : scheme + "://host.docker.internal:" + port;
     post("/routes", {replace_id: oldId, route: {
       id: oldId || ("app-" + name), name: name, source: "appcenter", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
       target: target, entrypoints: ["websecure"], tls: true, priority: 10,
       middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
-      meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port}
+      servers_transport: insecure ? "insecure-skip" : "",
+      meta: {app_id: id, app_dir: a.app_dir, title: a.title, port: port, scheme: scheme, insecure: insecure}
     }}, "App Center 代理已保存");
   });
 }
@@ -710,15 +728,18 @@ async function bindDocker() {
     }
     const name = cleanName(sub);
     const sel = (c.ports || []).find(p => String(p.public || p.private) === String(port)) || {};
-    const target = (c.networks || []).indexOf("trim-default") >= 0
-      ? "http://" + cname + ":" + (sel.private || port) : "http://host.docker.internal:" + port;
+    const scheme = val("dkScheme_" + cname) === "https" ? "https" : "http";
+    const insecure = chk("dkInsecure_" + cname);
+    const target = scheme + "://" + ((c.networks || []).indexOf("trim-default") >= 0
+      ? cname + ":" + (sel.private || port) : "host.docker.internal:" + port);
     const mm = pickedRouteMids("dk", cname);
     post("/routes", {replace_id: oldId, route: {
       id: oldId || ("dk-" + name), name: name, source: "docker", enabled: en, subdomain: sub,
       domains: [subHost(sub, baseDomain())], path_prefix: "", strip_prefix: false,
       target: target, entrypoints: ["websecure"], tls: true, priority: 10,
       middlewares: mm.middlewares, no_default_headers: mm.no_default_headers,
-      meta: {container: cname, port: port}
+      servers_transport: insecure ? "insecure-skip" : "",
+      meta: {container: cname, port: port, scheme: scheme, insecure: insecure}
     }}, "Docker 代理已保存");
   });
 }
