@@ -386,7 +386,11 @@ def generate(mode: str) -> dict:
         "AA_CONTROL_SERVER_URL": "http://127.0.0.1:" + str(CONTROL_PORT),
         "AA_CONNECTOR_DATA_DIR": str(p["var"] / "connector"),
         "AA_SERVER_URL": public_url,
+        # Node.js 默认不读系统 CA；自签模式下让随应用的 Node 进程信任本实例 CA
+        "NODE_USE_SYSTEM_CA": "1",
     }
+    if tls_mode == "selfsigned":
+        env["NODE_EXTRA_CA_CERTS"] = ca_cert
 
     save_json(p["etc"] / "env.json", env, 0o600)
     save_json(p["etc"] / "runtime.json", runtime, 0o600)

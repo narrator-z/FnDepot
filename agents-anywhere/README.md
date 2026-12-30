@@ -131,6 +131,10 @@ agents-anywhere/
 
 第 1 条的同步同时覆盖**动态域名+动态端口首次访问**：新入口加载时通过隐藏 iframe 从权威地址拉取会话，地址栏保持不变、无需重新登录。前置反代需透传 `Host` / `X-Forwarded-Host` / `X-Forwarded-Proto` / `Origin`，WebSocket（`/mesh`）与 SSE 关闭缓冲；TLS 终止在反代层时应用设置选 `http` 模式。
 
+- **动态 WS 地址**：`/api/control/auth/router-token` 返回的 `router_url` 由代理按当前请求的真实 origin 重写为 `wss(s)://<当前域名>:<动态端口>/mesh`，因此浏览器从任意域名+动态端口打开工作台都能连上 MeshCall，不会出现 `Could not load devices / Connection was lost`。
+- **自签模式动态证书**：代理按 SNI 用本地 CA 为任意动态域名即时签发 SAN 叶子证书（缓存于 `var/tls/sni/`）。客户端只需安装一次管理台下载的 `agents-anywhere-ca.crt`；若前置反代已用可信 CA 终止 TLS，本应用请选 `http` 模式以避免自签证书链问题。
+- **Node.js 证书信任**：`env.json` 已为随应用的 Node 进程设置 `NODE_EXTRA_CA_CERTS=<var/tls/ca.crt>` 与 `NODE_USE_SYSTEM_CA=1`，避免 `unable to verify the first certificate`。在 NAS 或另一台机器上自行运行 `anywhere-cli` 连接自签实例时，同样需要安装 CA 并加 `NODE_USE_SYSTEM_CA=1 anywhere-cli login --server <地址>`（或 `NODE_EXTRA_CA_CERTS=<ca.crt>`）。
+
 ### 本机 Connector（可选）
 
 开启后，监督器首次启动会用 `/var/apps/nodejs_v22/target/bin/npm` 把 `anywhere-cli@3.0.1` 安装到 `$TRIM_PKGVAR/connector-runtime`（默认使用 npmmirror，可用 `AA_NPM_REGISTRY` 覆盖），然后运行 `anywhere-cli serve`；安装不阻塞核心服务启动。登录需在 NAS 上执行：

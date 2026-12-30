@@ -9,6 +9,8 @@ import http from "node:http";
 import https from "node:https";
 import net from "node:net";
 import crypto from "node:crypto";
+import tls from "node:tls";
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -92,6 +94,29 @@ function sendJson(res, status, obj) {
 function sendText(res, status, text) {
   res.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Content-Length": Buffer.byteLength(text) });
   res.end(text);
+}
+
+// auth/router-token 返回的 router_url 必须是浏览器正在访问的 origin + /mesh，
+// 否则通过前置反代使用动态域名/端口时，浏览器会去连权威地址导致 WSS 失败（Connection was lost）。
+function rewriteRouterToken(body, req) {
+  try {
+    const data = JSON.parse(body.toString("utf8"));
+    if (!data || !Array.isArray(data.tokens)) return body;
+    const origin = requestOrigin(req);
+    if (!origin || !originAllowed(origin)) return body;
+    const scheme = origin.startsWith("https://") ? "wss" : "ws";
+    const wsUrl = scheme + "://" + origin.slice(origin.indexOf("://") + 3) + "/mesh";
+    let changed = false;
+    for (const entry of data.tokens) {
+      if (entry && typeof entry.router_url === "string" && entry.router_url !== wsUrl) {
+        entry.router_url = wsUrl;
+        changed = true;
+      }
+    }
+    return changed ? Buffer.from(JSON.stringify(data), "utf8") : body;
+  } catch {
+    return body;
+  }
 }
 
 function applyCors(req, headers) {
@@ -408,7 +433,8 @@ function onRequest(req, res) {
   const proxyReq = http.request(
     { host: "127.0.0.1", port: target.port, method: req.method, path: target.path, headers },
     (proxyRes) => {
-      if (!inject) {
+      const isRouterToken = target.path.split("?")[0] === "/auth/router-token";
+      if (!inject && !isRouterToken) {
         res.writeHead(proxyRes.statusCode || 502, applyCors(req, proxyRes.headers));
         const ctype = String(proxyRes.headers["content-type"] || "");
         if (ctype.includes("text/event-stream")) { res.flushHeaders?.(); req.socket?.setNoDelay(true); }
@@ -418,8 +444,9 @@ function onRequest(req, res) {
       const chunks = [];
       proxyRes.on("data", (c) => { chunks.push(c); if (chunks.length > 64) proxyRes.destroy(); });
       proxyRes.on("end", () => {
-        const raw = Buffer.concat(chunks);
-        const patched = injectBootstrap(raw, proxyRes.headers);
+        let raw = Buffer.concat(chunks);
+        if (isRouterToken) raw = rewriteRouterToken(raw, req);
+        const patched = inject ? injectBootstrap(raw, proxyRes.headers) : { body: raw, headers: proxyRes.headers };
         res.writeHead(proxyRes.statusCode || 502, applyCors(req, patched.headers));
         res.end(patched.body);
       });
@@ -458,7 +485,54 @@ function onUpgrade(req, socket, head) {
   socket.on("error", () => upstream.destroy());
 }
 
-const tlsOptions = cfg.tlsMode === "http" ? null : { cert: fs.readFileSync(cfg.certFile), key: fs.readFileSync(cfg.keyFile) };
+// 自签模式下，动态域名访问时按需用本地 CA 签发对应 SAN 的叶子证书（缓存复用）。
+// 这样任何 <<域名 + 动态端口>> 都能通过 TLS，用户只需在客户端安装一次管理台下载的根 CA。
+const sniCache = new Map();
+function dynamicCertCallback(servername, cb) {
+  const host = String(servername || "").toLowerCase().trim();
+  if (!/^[a-z0-9.-]+$/.test(host) || host.includes("..") || host.length > 253) {
+    cb(new Error("invalid SNI hostname"));
+    return;
+  }
+  const cached = sniCache.get(host);
+  if (cached) { cb(null, cached); return; }
+  const tlsDir = path.dirname(cfg.certFile);
+  const caCrt = path.join(tlsDir, "ca.crt");
+  const caKey = path.join(tlsDir, "ca.key");
+  if (!fs.existsSync(caCrt) || !fs.existsSync(caKey)) {
+    cb(new Error("local CA missing"));
+    return;
+  }
+  const dir = path.join(tlsDir, "sni");
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const crt = path.join(dir, host + ".crt");
+  const key = path.join(dir, host + ".key");
+  const csr = path.join(dir, host + ".csr");
+  const ext = path.join(dir, host + ".ext");
+  const finish = () => {
+    try {
+      const ctx = tls.createSecureContext({ cert: fs.readFileSync(crt), key: fs.readFileSync(key) });
+      sniCache.set(host, ctx);
+      cb(null, ctx);
+    } catch (err) { cb(err); }
+  };
+  if (fs.existsSync(crt) && fs.existsSync(key)) { finish(); return; }
+  fs.writeFileSync(ext, "basicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:" + host + "\n");
+  execFile("openssl", ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", csr, "-subj", "/CN=" + host], (err) => {
+    if (err) { cb(err); return; }
+    execFile("openssl", ["x509", "-req", "-in", csr, "-CA", caCrt, "-CAkey", caKey, "-CAcreateserial", "-out", crt, "-days", "825", "-sha256", "-extfile", ext], (err2) => {
+      if (err2) { cb(err2); return; }
+      try { fs.unlinkSync(csr); fs.unlinkSync(ext); } catch {}
+      finish();
+    });
+  });
+}
+
+const tlsOptions = cfg.tlsMode === "http" ? null : {
+  cert: fs.readFileSync(cfg.certFile),
+  key: fs.readFileSync(cfg.keyFile),
+  ...(cfg.tlsMode === "selfsigned" ? { SNICallback: dynamicCertCallback } : {}),
+};
 const server = tlsOptions ? https.createServer(tlsOptions, onRequest) : http.createServer(onRequest);
 server.on("upgrade", onUpgrade);
 server.on("clientError", (_err, socket) => socket.destroy());
