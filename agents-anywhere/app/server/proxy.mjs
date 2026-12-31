@@ -222,11 +222,33 @@ const BOOTSTRAP_JS = String.raw`(async function () {
       setTimeout(function () { finish(false); }, 6000);
     });
   }
+  async function healSession(snap) {
+    var s = snap.session;
+    var uid = s.user && s.user.id;
+    if (!uid) return snap;
+    var serverUrl = '/api/control';
+    var accountId = serverUrl + '::' + uid;
+    if (s.serverUrl === serverUrl && snap.active === accountId) return snap;
+    var db = snap.db;
+    var trusts = snap.trusts || [];
+    var tx = db.transaction(['account_sessions', 'meta', 'device_trust'], 'readwrite');
+    tx.objectStore('account_sessions').put(Object.assign({}, s, { accountId: accountId, serverUrl: serverUrl }));
+    tx.objectStore('meta').put(accountId, 'active_account_id');
+    for (var i = 0; i < trusts.length; i++) {
+      var row = trusts[i];
+      var key = String(row.key).split(snap.active).join(accountId);
+      var val = Object.assign({}, row.value || {}); val._accountId = accountId;
+      tx.objectStore('device_trust').put(val, key);
+    }
+    await new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = rej; });
+    return await snapshot();
+  }
   async function run() {
     try {
       var c = await cfg();
       var snap = await snapshot();
       if (snap.session && snap.session.accessToken) {
+        snap = await healSession(snap);
         var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + snap.session.accessToken }, cache: 'no-store' });
         if (me.status === 401 || me.status === 403) {
           var tx = snap.db.transaction(['account_sessions', 'meta'], 'readwrite');
@@ -311,10 +333,12 @@ function exchangeHtml(payload) {
     var data = JSON_SCRIPT_PLACEHOLDER;
     try {
       var db = await openDb();
-      var origin = location.origin;
-      var accountId = origin + '::' + data.user.id;
+      // 上游 web-v3 在自托管构建下把 serverUrl 固定为 NEXT_PUBLIC_AA_CONTROL_URL=/api/control，
+      // 所有控制面请求都是 serverUrl + '/auth/...'；填 origin 会导致 /auth/router-token 404。
+      var serverUrl = '/api/control';
+      var accountId = serverUrl + '::' + data.user.id;
       var session = {
-        accountId: accountId, serverUrl: origin, authMode: data.authMode,
+        accountId: accountId, serverUrl: serverUrl, authMode: data.authMode,
         accessToken: data.accessToken, refreshToken: data.refreshToken,
         expiresAt: data.expiresAt, user: data.user, loginEpoch: data.loginEpoch,
         lastUsedAt: Date.now()
