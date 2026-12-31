@@ -1,5 +1,5 @@
 appname                    = agents-anywhere
-version                    = 1.0.1
+version                    = 1.0.2
 display_name               = Agents Anywhere
 desc                       = 跨设备的开源 Agent 工作台（Agents Anywhere v3 自托管版）：原生运行 Web 工作台、控制面、MeshCall 路由与 PostgreSQL，复用飞牛 Node.js v22 / Python 3.12 / Redis 应用；内置轻量 Node 反向代理（无 Caddy/FRP/MinIO），可选本机 Connector 工作节点。
 source                     = thirdparty
@@ -19,4 +19,4 @@ desktop_applaunchname      = agents-anywhere.main
 service_port               = ${wizard_port}
 checkport                  = true
 install_dep_apps           = redis:nodejs_v22:python312
-changelog                  = 1.0.1 修复动态域名/端口反代下的登录与设备连接：按当前请求 origin 重写 /auth/router-token 的 router_url（解决 Could not load devices / Connection was lost）并清除重写后残留的 Content-Length（解决 Cannot read properties of null reading tokens）；自签模式按 SNI 即时签发动态域名证书；为 Node 进程设置 NODE_EXTRA_CA_CERTS/NODE_USE_SYSTEM_CA（解决 unable to verify the first certificate）；支持动态 CORS 来源模式与跨 origin 会话同步。 1.0.0 首个版本：Agents Anywhere v3 自托管栈的飞牛原生实现。Web 工作台、FastAPI 控制面、MeshCall 路由、PostgreSQL 17 均以本机进程运行（无 Docker）；Redis 复用飞牛应用中心应用，Node.js v22 与 Python 3.12 复用飞牛官方运行时；用内置轻量 Node 反向代理替代 Caddy（自签证书由 openssl 生成），不依赖 FRP 与 MinIO，可选本机 Connector 工作节点；单端口动态监听，前置反代可映射任意域名+动态端口并跨域访问；代理层动态 CORS 与一次性 ticket 同步共享登录态及客户端身份（不跳转），额外入口 API/WS 走显式 CORS 白名单；统一网关管理台（/app/agents-anywhere）提供状态、日志、初始化口令与自签根证书下载。
+changelog                  = 1.0.2 修复同域名不同端口/不同 origin 仍被识别为两个设备、需重新配对：跨入口同步扩展至 device_trust（配对信任记录，按新 origin 重映射 accountId）与 meta.client_identity；同域名不同端口通过 host-only Cookie 传递一次性 ticket 自动发现并同步，跨域名通过权威地址/对端入口隐藏 iframe 拉取，同步完成后自动刷新页面。 1.0.1 修复动态域名/端口反代下的登录与设备连接：按当前请求 origin 重写 /auth/router-token 的 router_url（解决 Could not load devices / Connection was lost）并清除重写后残留的 Content-Length（解决 Cannot read properties of null reading tokens）；自签模式按 SNI 即时签发动态域名证书；为 Node 进程设置 NODE_EXTRA_CA_CERTS/NODE_USE_SYSTEM_CA（解决 unable to verify the first certificate）；支持动态 CORS 来源模式与跨 origin 会话同步。 1.0.0 首个版本：Agents Anywhere v3 自托管栈的飞牛原生实现。Web 工作台、FastAPI 控制面、MeshCall 路由、PostgreSQL 17 均以本机进程运行（无 Docker）；Redis 复用飞牛应用中心应用，Node.js v22 与 Python 3.12 复用飞牛官方运行时；用内置轻量 Node 反向代理替代 Caddy（自签证书由 openssl 生成），不依赖 FRP 与 MinIO，可选本机 Connector 工作节点；单端口动态监听，前置反代可映射任意域名+动态端口并跨域访问；代理层动态 CORS 与一次性 ticket 同步共享登录态及客户端身份（不跳转），额外入口 API/WS 走显式 CORS 白名单；统一网关管理台（/app/agents-anywhere）提供状态、日志、初始化口令与自签根证书下载。

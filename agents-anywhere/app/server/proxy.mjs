@@ -65,7 +65,7 @@ function originAllowed(origin) {
   return originPatterns.some((re) => re.test(origin));
 }
 
-function readBody(req, maxBytes = 64 * 1024) {
+function readBody(req, maxBytes = 512 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
@@ -157,63 +157,89 @@ function safeJsonScript(value) {
 
 const IDB_OPEN = String.raw`function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}`;
 
-// 在任意入口页面注入：本地有会话则向对端广播；本地无会话则从权威地址拉取（覆盖动态域名+动态端口首次访问）
+// 在任意入口页面注入：同源不同端口通过 host-only Cookie 传递一次性 ticket；
+// 跨域名通过权威地址/对端入口的隐藏 iframe 拉取；同步会话、client_identity 与 device_trust（配对状态）。
 const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
 (async function () {
-  function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}
+  function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}function allRows(db,s){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).openCursor();var out=[];r.onsuccess=function(){var c=r.result;if(c){out.push({key:c.key,value:c.value});c.continue();}else res(out);};r.onerror=function(){rej(r.error);};});}
+  function cookie(name, value, maxAge) {
+    if (value === undefined) {
+      var m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    }
+    var parts = [name + '=' + encodeURIComponent(value), 'Path=/', 'SameSite=Lax', 'Max-Age=' + (maxAge || 30)];
+    if (location.protocol === 'https:') parts.push('Secure');
+    document.cookie = parts.join('; ');
+  }
   async function cfg() { return fetch('/__aa/sync/config', { cache: 'no-store' }).then(function (r) { return r.json(); }); }
-  async function localSession() {
+  async function snapshot() {
     var db = await openDb();
     var active = await get(db, 'meta', 'active_account_id');
     var session = active ? await get(db, 'account_sessions', active) : null;
-    return { db: db, active: active, session: session, identity: await get(db, 'meta', 'client_identity') };
+    return { db: db, active: active, session: session,
+      identity: await get(db, 'meta', 'client_identity'),
+      trusts: await allRows(db, 'device_trust') };
   }
-  async function pushTo(origin, session, identity) {
+  async function issueTicket(snap) {
     var resp = await fetch('/__aa/sync/ticket', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.accessToken },
-      body: JSON.stringify({ refreshToken: session.refreshToken || null, expiresAt: session.expiresAt || 0,
-        authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null, clientIdentity: identity || null })
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + snap.session.accessToken },
+      body: JSON.stringify({ refreshToken: snap.session.refreshToken || null, expiresAt: snap.session.expiresAt || 0,
+        authMode: snap.session.authMode || 'local', loginEpoch: snap.session.loginEpoch || null,
+        clientIdentity: snap.identity || null, deviceTrusts: snap.trusts || [], fromAccountId: snap.active || '' })
     });
-    if (!resp.ok) return;
-    var ticket = await resp.text();
+    return resp.ok ? await resp.text() : null;
+  }
+  async function exchange(ticket) {
+    var resp = await fetch('/__aa/sync/exchange?ticket=' + encodeURIComponent(ticket), { cache: 'no-store' });
+    return resp.ok;
+  }
+  async function pushTo(origin, snap) {
+    var ticket = await issueTicket(snap);
+    if (!ticket) return;
     var frame = document.createElement('iframe'); frame.style.display = 'none';
     frame.src = origin + '/__aa/sync/exchange?ticket=' + encodeURIComponent(ticket);
     document.body.appendChild(frame); setTimeout(function () { frame.remove(); }, 6000);
   }
-  async function pullFromCanonical(canonical) {
-    if (!canonical || canonical === location.origin) return;
-    var frame = document.createElement('iframe'); frame.style.display = 'none';
-    frame.src = canonical + '/__aa/sync/pull?return=' + encodeURIComponent(location.origin);
-    document.body.appendChild(frame);
-    var done = false;
-    function onMsg(e) {
-      if (e.origin !== canonical || done || !e.data || e.data.type !== 'aa-sync-ticket' || !e.data.ticket) return;
-      if (e.data.returnOrigin && e.data.returnOrigin !== location.origin) return;
-      done = true; window.removeEventListener('message', onMsg); frame.remove();
-      var ex = document.createElement('iframe'); ex.style.display = 'none';
-      ex.src = '/__aa/sync/exchange?ticket=' + encodeURIComponent(e.data.ticket);
-      document.body.appendChild(ex); setTimeout(function () { ex.remove(); }, 6000);
-    }
-    window.addEventListener('message', onMsg);
-    setTimeout(function () { if (!done) { window.removeEventListener('message', onMsg); frame.remove(); } }, 8000);
+  async function pullFrom(origin) {
+    if (!origin || origin === location.origin) return false;
+    return new Promise(function (resolve) {
+      var frame = document.createElement('iframe'); frame.style.display = 'none';
+      frame.src = origin + '/__aa/sync/pull?return=' + encodeURIComponent(location.origin);
+      document.body.appendChild(frame);
+      var done = false;
+      function finish(ok) {
+        if (done) return; done = true;
+        window.removeEventListener('message', onMsg); frame.remove(); resolve(ok);
+      }
+      function onMsg(e) {
+        if (e.origin !== origin || !e.data || e.data.type !== 'aa-sync-ticket') return;
+        if (e.data.returnOrigin && e.data.returnOrigin !== location.origin) return;
+        finish(true);
+        exchange(e.data.ticket);
+      }
+      window.addEventListener('message', onMsg);
+      setTimeout(function () { finish(false); }, 6000);
+    });
   }
   async function run() {
     try {
       var c = await cfg();
-      var local = await localSession();
-      var canonical = c.canonicalOrigin;
-      if (local.session && local.session.accessToken) {
-        var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + local.session.accessToken }, cache: 'no-store' });
+      var snap = await snapshot();
+      if (snap.session && snap.session.accessToken) {
+        var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + snap.session.accessToken }, cache: 'no-store' });
         if (me.status === 401 || me.status === 403) {
-          var tx = local.db.transaction(['account_sessions', 'meta'], 'readwrite');
-          tx.objectStore('account_sessions').delete(local.active);
+          var tx = snap.db.transaction(['account_sessions', 'meta'], 'readwrite');
+          tx.objectStore('account_sessions').delete(snap.active);
           tx.objectStore('meta').delete('active_account_id');
+          cookie('aa_sync', '', 0);
           return;
         }
         if (!me.ok) return;
-        var stamp = (local.session.loginEpoch || '') + ':' + String(local.session.accessToken).slice(0, 12);
-        var peers = (c.peerOrigins || []).concat(canonical ? [canonical] : []);
+        var stamp = (snap.session.loginEpoch || '') + ':' + String(snap.session.accessToken).slice(0, 12);
+        var ticket = await issueTicket(snap);
+        if (ticket) cookie('aa_sync', ticket, 30);
+        var peers = (c.peerOrigins || []).concat(c.canonicalOrigin ? [c.canonicalOrigin] : []);
         for (var i = 0; i < peers.length; i++) {
           var origin = peers[i];
           if (!origin || origin === location.origin) continue;
@@ -221,21 +247,28 @@ const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
           try { var last = localStorage.getItem(flag);
             if (last && last.indexOf(stamp) === 0 && Date.now() - Number(last.split('|')[1]) < 60000) continue;
           } catch (e) {}
-          try { await pushTo(origin, local.session, local.identity);
-            localStorage.setItem(flag, stamp + '|' + Date.now()); } catch (e) {}
+          try { await pushTo(origin, snap); localStorage.setItem(flag, stamp + '|' + Date.now()); } catch (e) {}
         }
       } else {
-        await pullFromCanonical(canonical);
+        var ct = cookie('aa_sync');
+        if (ct && await exchange(ct)) { cookie('aa_sync', '', 0); return; }
+        var sources = (c.canonicalOrigin ? [c.canonicalOrigin] : []).concat(c.peerOrigins || []);
+        for (var j = 0; j < sources.length; j++) {
+          if (await pullFrom(sources[j])) return;
+        }
       }
     } catch (e) {}
   }
-  setTimeout(run, 1200);
-  setTimeout(run, 4500);
+  window.addEventListener('message', function (e) {
+    if (e.origin === location.origin && e.data && e.data.type === 'aa-sync-done') location.reload();
+  });
+  setTimeout(run, 1000);
+  setTimeout(run, 4000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) run(); });
 })();
 </script>`;
 
-// 权威地址上的拉取页：读取本地 IndexedDB 会话并签发 ticket，通过 postMessage 回传给父页面
+// 对端拉取页：读取本地会话、client_identity 与 device_trust，签发一次性 ticket 回传
 function pullHtml(canonical, returnOrigin) {
   const script = IDB_OPEN + String.raw`(async function () {
     var ret = RETURN_PLACEHOLDER;
@@ -247,11 +280,18 @@ function pullHtml(canonical, returnOrigin) {
       var me = await fetch('/api/control/auth/me', { headers: { Authorization: 'Bearer ' + session.accessToken }, cache: 'no-store' });
       if (!me.ok) return;
       var identity = await get(db, 'meta', 'client_identity');
+      var trusts = await new Promise(function (res) {
+        var r = db.transaction('device_trust', 'readonly').objectStore('device_trust').openCursor();
+        var out = [];
+        r.onsuccess = function () { var c = r.result; if (c) { out.push({ key: c.key, value: c.value }); c.continue(); } else res(out); };
+        r.onerror = function () { res(out); };
+      });
       var resp = await fetch('/__aa/sync/ticket', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + session.accessToken },
         body: JSON.stringify({ refreshToken: session.refreshToken || null, expiresAt: session.expiresAt || 0,
-          authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null, clientIdentity: identity || null })
+          authMode: session.authMode || 'local', loginEpoch: session.loginEpoch || null,
+          clientIdentity: identity || null, deviceTrusts: trusts, fromAccountId: active || '' })
       });
       if (!resp.ok) return;
       var ticket = await resp.text();
@@ -278,7 +318,18 @@ function exchangeHtml(payload) {
       await put(db, 'account_sessions', accountId, session);
       await put(db, 'meta', 'active_account_id', accountId);
       if (data.clientIdentity) await put(db, 'meta', 'client_identity', data.clientIdentity);
+      if (Array.isArray(data.deviceTrusts) && data.fromAccountId) {
+        for (var i = 0; i < data.deviceTrusts.length; i++) {
+          var row = data.deviceTrusts[i];
+          if (!row || !row.key) continue;
+          var key = String(row.key).split(data.fromAccountId).join(accountId);
+          var val = Object.assign({}, row.value || {});
+          val._accountId = accountId;
+          await put(db, 'device_trust', key, val);
+        }
+      }
     } catch (e) {}
+    try { if (window.parent && window.parent !== window) window.parent.postMessage({ type: 'aa-sync-done' }, location.origin); } catch (e) {}
     location.replace('/');
   })();`.replace("JSON_SCRIPT_PLACEHOLDER", safeJsonScript(payload));
   return '<!doctype html><meta charset="utf-8"><title>Agents Anywhere sync</title>' +
@@ -318,6 +369,8 @@ async function handleSyncApi(req, res, parsed) {
         loginEpoch: typeof body.loginEpoch === "string" ? body.loginEpoch : null,
         user: me.json,
         clientIdentity: body.clientIdentity && typeof body.clientIdentity === "object" ? body.clientIdentity : null,
+        deviceTrusts: Array.isArray(body.deviceTrusts) ? body.deviceTrusts.slice(0, 100) : [],
+        fromAccountId: typeof body.fromAccountId === "string" ? body.fromAccountId : "",
       },
     });
     sendText(res, 200, ticket);
