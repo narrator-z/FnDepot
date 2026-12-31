@@ -377,7 +377,9 @@ def generate(mode: str) -> dict:
         "AA_CONTROL_REDIS_MAX_CONNECTIONS": "128",
         "AA_CONTROL_PREVIEW_ENABLED": "false",
         "MESHCALL_ROUTER_AUTH": str(secrets["meshcall_router_auth"]),
-        "MESHCALL_ROUTER_HTTP_CORS_ORIGIN": public_url,
+        # 浏览器从任意动态域名/端口访问 /mesh 时，WS Upgrade 的 Origin 会不同；
+        # 由 proxy.mjs 按 wizard_allowed_origins 统一鉴权，router 侧放宽为 *。
+        "MESHCALL_ROUTER_HTTP_CORS_ORIGIN": "*",
         "MESHCALL_ROUTER_IDLE_TIMEOUT": "30s",
         "NODE_ENV": "production",
         "NEXT_TELEMETRY_DISABLED": "1",

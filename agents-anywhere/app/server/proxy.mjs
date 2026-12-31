@@ -535,6 +535,12 @@ function onRequest(req, res) {
 }
 
 function onUpgrade(req, socket, head) {
+  const wsOrigin = String(req.headers.origin || "").trim();
+  if (wsOrigin && !originAllowed(wsOrigin)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n");
+    socket.destroy();
+    return;
+  }
   const target = route(req.url);
   if (target.kind === "reject") {
     socket.write("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n");
