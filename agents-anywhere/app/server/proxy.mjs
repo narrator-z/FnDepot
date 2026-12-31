@@ -159,8 +159,8 @@ const IDB_OPEN = String.raw`function openDb(){return new Promise(function(res,re
 
 // 在任意入口页面注入：同源不同端口通过 host-only Cookie 传递一次性 ticket；
 // 跨域名通过权威地址/对端入口的隐藏 iframe 拉取；同步会话、client_identity 与 device_trust（配对状态）。
-const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
-(async function () {
+const BOOTSTRAP_JS = String.raw`(async function () {
+  if (document.getElementById("aa-origin-sync")) return;
   function openDb(){return new Promise(function(res,rej){var q=indexedDB.open('aa-v3-vault',2);q.onupgradeneeded=function(){var s=['meta','account_sessions','device_trust','session_cache','assistant_conversations','assistant_keys','assistant_vfs','account_providers'];for(var i=0;i<s.length;i++)if(!q.result.objectStoreNames.contains(s[i]))q.result.createObjectStore(s[i]);};q.onsuccess=function(){res(q.result);};q.onerror=function(){rej(q.error);};});}function get(db,s,k){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).get(k);r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}function put(db,s,k,v){return new Promise(function(res,rej){var t=db.transaction(s,'readwrite');t.objectStore(s).put(v,k);t.oncomplete=function(){res();};t.onerror=function(){rej(t.error);};});}function allRows(db,s){return new Promise(function(res,rej){var r=db.transaction(s,'readonly').objectStore(s).openCursor();var out=[];r.onsuccess=function(){var c=r.result;if(c){out.push({key:c.key,value:c.value});c.continue();}else res(out);};r.onerror=function(){rej(r.error);};});}
   function cookie(name, value, maxAge) {
     if (value === undefined) {
@@ -237,6 +237,7 @@ const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
         }
         if (!me.ok) return;
         var stamp = (snap.session.loginEpoch || '') + ':' + String(snap.session.accessToken).slice(0, 12);
+        cookie('aa_sync_hint', location.origin, 2592000);
         var ticket = await issueTicket(snap);
         if (ticket) cookie('aa_sync', ticket, 30);
         var peers = (c.peerOrigins || []).concat(c.canonicalOrigin ? [c.canonicalOrigin] : []);
@@ -252,7 +253,8 @@ const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
       } else {
         var ct = cookie('aa_sync');
         if (ct && await exchange(ct)) { cookie('aa_sync', '', 0); return; }
-        var sources = (c.canonicalOrigin ? [c.canonicalOrigin] : []).concat(c.peerOrigins || []);
+        var hint = cookie('aa_sync_hint');
+        var sources = (hint ? [hint] : []).concat(c.canonicalOrigin ? [c.canonicalOrigin] : []).concat(c.peerOrigins || []);
         for (var j = 0; j < sources.length; j++) {
           if (await pullFrom(sources[j])) return;
         }
@@ -264,9 +266,11 @@ const BOOTSTRAP = String.raw`<script id="aa-origin-sync">
   });
   setTimeout(run, 1000);
   setTimeout(run, 4000);
+  setInterval(run, 10000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) run(); });
 })();
-</script>`;
+`;
+const BOOTSTRAP = '<script id="aa-origin-sync">' + BOOTSTRAP_JS + '</script>';
 
 // 对端拉取页：读取本地会话、client_identity 与 device_trust，签发一次性 ticket 回传
 function pullHtml(canonical, returnOrigin) {
@@ -339,6 +343,16 @@ function exchangeHtml(payload) {
 async function handleSyncApi(req, res, parsed) {
   const pathname = parsed.pathname;
   const origin = requestOrigin(req);
+  if (pathname === "/__aa/sync/bootstrap.js" && req.method === "GET") {
+    res.writeHead(200, {
+      "Content-Type": "application/javascript; charset=utf-8",
+      "Content-Length": Buffer.byteLength(BOOTSTRAP_JS),
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+    res.end(BOOTSTRAP_JS);
+    return true;
+  }
   if (pathname === SYNC_CONFIG_PATH) {
     sendJson(res, 200, {
       sync: true,

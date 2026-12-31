@@ -93,13 +93,47 @@ echo "==> build web-v3 ($AA_VERSION)"
   export NEXT_TELEMETRY_DISABLED=1
   export NEXT_PUBLIC_AA_CONTROL_URL=/api/control
   corepack yarn install --no-immutable
+  # 前置反代可能把页面请求直接转到 web:23000 而绕过 proxy.mjs；
+  # 在根布局 <head> 注入代理提供的 /__aa/sync/bootstrap.js，保证任何入口都执行跨 origin 同步。
+  "$PY" - "$SRC/web-v3/app/layout.tsx" <<'PY'
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+s = p.read_text(encoding="utf-8")
+loader = '<script dangerouslySetInnerHTML={{ __html: "var s=document.createElement(\'script\');s.src=\'/__aa/sync/bootstrap.js\';s.defer=true;document.head.appendChild(s);" }} />'
+if 'bootstrap.js' not in s and '<head>' in s:
+    s = s.replace('<head>', '<head>\n        {!IS_MOBILE_EMBED && ' + loader + '}', 1)
+    p.write_text(s, encoding="utf-8")
+    print("injected sync bootstrap loader into root layout")
+PY
   corepack yarn build
 )
 clean_dir "$APP_DIR/app/web"
 mkdir -p "$APP_DIR/app/web/.next"
+"$PY" - "$APP_DIR/app/web" <<'PY'
+import shutil, sys
+shutil.rmtree(sys.argv[1], ignore_errors=True)
+PY
 cp -a "$SRC/web-v3/.next/standalone/." "$APP_DIR/app/web/"
 cp -a "$SRC/web-v3/.next/static" "$APP_DIR/app/web/.next/static"
 cp -a "$SRC/web-v3/public" "$APP_DIR/app/web/public"
+# 前置反代可能把 / 直接转到 web:23000 而绕过 proxy.mjs；在 Next.js HTML shell 中嵌入同步脚本，
+# 无论页面由 proxy 还是 web 直接返回，都能加载 /__aa/sync/bootstrap.js 完成跨 origin 状态同步。
+"$PY" - "$APP_DIR/app/web/.next/server/app" <<'PY'
+import sys
+from pathlib import Path
+tag = '<script src="/__aa/sync/bootstrap.js" defer></script>'
+root = Path(sys.argv[1])
+count = 0
+for page in root.rglob("*.html"):
+    text = page.read_text(encoding="utf-8")
+    if tag in text or "<head" not in text:
+        continue
+    idx = text.index(">") + 1
+    page.write_text(text[:idx] + tag + text[idx:], encoding="utf-8")
+    count += 1
+print("injected bootstrap into", count, "html shells")
+PY
 [ -f "$APP_DIR/app/web/server.js" ] || { echo "web standalone missing server.js" >&2; exit 1; }
 
 # ---------- 3. 控制面（Python 3.12 依赖装到可重定位目录） ----------

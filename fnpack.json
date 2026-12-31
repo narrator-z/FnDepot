@@ -64,7 +64,7 @@
   "agents-anywhere": {
     "display_name": "Agents Anywhere",
     "platform": "x86",
-    "version": "1.0.2",
+    "version": "1.0.3",
     "desc": "跨设备的开源 Agent 工作台（Agents Anywhere v3 自托管版）：飞牛原生进程（无 Docker），Web 工作台 / 控制面 / MeshCall 路由 / PostgreSQL 17 本机运行，内置轻量 Node 反向代理（无 Caddy/FRP/MinIO），复用飞牛 Node.js v22、Python 3.12、Redis 应用；统一网关管理台与可选本机 Connector。",
     "labels": "AI,Agent,开发工具",
     "maintainer": "narrator-z",
@@ -74,8 +74,8 @@
     "bug_report_url": "https://github.com/narrator-z/FnDepot/issues",
     "install_type": "系统空间",
     "isdocker": "false",
-    "size": "118181.16KB",
-    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vagents-anywhere-1.0.2/agents-anywhere.fpk",
-    "changelog": "1.0.2 修复同域名不同端口/不同 origin 仍被识别为两个设备、需重新配对：跨入口同步扩展至 device_trust（配对信任记录，按新 origin 重映射 accountId）与 meta.client_identity；同域名不同端口通过 host-only Cookie 传递一次性 ticket 自动发现并同步，跨域名通过权威地址/对端入口隐藏 iframe 拉取，同步完成后自动刷新页面。 1.0.1 修复动态域名/端口反代下的登录与设备连接：按当前请求 origin 重写 /auth/router-token 的 router_url（解决 Could not load devices / Connection was lost）并清除重写后残留的 Content-Length（解决 Cannot read properties of null reading tokens）；自签模式按 SNI 即时签发动态域名证书；为 Node 进程设置 NODE_EXTRA_CA_CERTS/NODE_USE_SYSTEM_CA（解决 unable to verify the first certificate）；支持动态 CORS 来源模式与跨 origin 会话同步。 1.0.0 首个版本：Agents Anywhere v3.0.1 自托管栈的飞牛原生实现（无 Docker）。Web 工作台（Next.js standalone）、FastAPI 控制面、MeshCall 路由、PostgreSQL 17 均以本机进程运行；依赖飞牛应用中心 nodejs_v22 / python312 / redis；用内置轻量 Node 反向代理替代 Caddy（自签证书由 openssl 生成，管理台可下载 CA），不依赖 FRP 与 MinIO；统一网关管理台 /app/agents-anywhere 提供状态、日志、初始化口令与证书下载；可选本机 Connector（首次启用按需 npm 安装 anywhere-cli）；不含云盘对象存储、端口预览与离线推送。单端口动态监听，前置反代可映射任意域名+动态端口并跨域访问；代理层动态 CORS（可选来源模式限制）与一次性 ticket 同步共享登录态及客户端身份，新入口首次访问自动从权威地址拉取会话（不跳转）。"
-  }
+
+    "size": "118176.34KB",
+    "download_url": "https://github.com/narrator-z/FnDepot/releases/download/vagents-anywhere-1.0.3/agents-anywhere.fpk",
+    "changelog": "1.0.3 修复前置反代绕过代理直连 web 时跨端口/跨 origin 同步不生效：将同步引导脚本注入 Next.js 根布局（/__aa/sync/bootstrap.js），并用同域 host-only Cookie 记录最近活跃入口（aa_sync_hint），新端口首次打开时直接从已配对入口拉取会话、client_identity 与 device_trust，无需重新 pair。 1.0.2 修复同域名不同端口/不同 origin 仍被识别为两个设备、需重新配对：跨入口同步扩展至 device_trust（配对信任记录，按新 origin 重映射 accountId）与 meta.client_identity；同域名不同端口通过 host-only Cookie 传递一次性 ticket 自动发现并同步，跨域名通过权威地址/对端入口隐藏 iframe 拉取，同步完成后自动刷新页面。 1.0.1 修复动态域名/端口反代下的登录与设备连接：按当前请求 origin 重写 /auth/router-token 的 router_url（解决 Could not load devices / Connection was lost）并清除重写后残留的 Content-Length（解决 Cannot read properties of null reading tokens）；自签模式按 SNI 即时签发动态域名证书；为 Node 进程设置 NODE_EXTRA_CA_CERTS/NODE_USE_SYSTEM_CA（解决 unable to verify the first certificate）；支持动态 CORS 来源模式与跨 origin 会话同步。 1.0.0 首个版本：Agents Anywhere v3.0.1 自托管栈的飞牛原生实现（无 Docker）。Web 工作台（Next.js standalone）、FastAPI 控制面、MeshCall 路由、PostgreSQL 17 均以本机进程运行；依赖飞牛应用中心 nodejs_v22 / python312 / redis；用内置轻量 Node 反向代理替代 Caddy（自签证书由 openssl 生成，管理台可下载 CA），不依赖 FRP 与 MinIO；统一网关管理台 /app/agents-anywhere 提供状态、日志、初始化口令与证书下载；可选本机 Connector（首次启用按需 npm 安装 anywhere-cli）；不含云盘对象存储、端口预览与离线推送。单端口动态监听，前置反代可映射任意域名+动态端口并跨域访问；代理层动态 CORS（可选来源模式限制）与一次性 ticket 同步共享登录态及客户端身份，新入口首次访问自动从权威地址拉取会话（不跳转）。"  }
 }
